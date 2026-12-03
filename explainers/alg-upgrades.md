@@ -42,7 +42,7 @@ Currently, WebAuthn stipulates that authenticators [store credentials in a map](
 
 We propose having the `{ user id, RP ID }` tuple map to a list of credentials, sorted by creation time. Whenever a new credential is created, it will be appended to the tuple. Empty allow-list assertion requests will always return the newest credential in the tuple.
 
-Whenever an allow-list request is received by an authenticator, the authenticator will find the most recent credential ID it has that matches the allow-list. Every other credential for that `{ user id, RP ID }` tuple will be erased. Additionally, authenticators will reserve the right to clean up old credentials if it becomes necessary to make space for new credentials.
+Whenever an allow-list request is received by an authenticator, the authenticator will find the most recent credential ID it has that matches the allow-list. Whenever the allow-list originated in the relying party, every other credential for that `{ user id, RP ID }` tuple will be erased. Additionally, authenticators will reserve the right to clean up old credentials if it becomes necessary to make space for new credentials.
 
 This capability will be accompanied by an assertion authenticator extension reporting the list of currently backed up credential IDs.
 
@@ -75,9 +75,97 @@ If an assertion fails to match a credential record on the relying party database
 
 The behaviour to restore credentials with an allow-list request will always be present for authenticators supporting it independent of the relying party requesting the extension.
 
+### Notifying of shadowed credentials
+
+When an authenticator shadows a credential with another, the relying party should replace the correct credential in its database. We will introduce a credential create extension that indicates which credential IDs were shadowed:
+
+```
+partial dictionary AuthenticationExtensionsClientInputs {
+  boolean replacedCredentials;
+};
+
+dictionary ReplacedCredentialsOutput {
+  sequence<ArrayBuffer> credentials;
+};
+
+partial dictionary AuthenticationExtensionsClientOutputs {
+  ReplacedCredentialsOutput replacedCredentials;
+};
+
+$$extensionInput //= (
+  replacedCredentials: true
+)
+
+// Signed extension outputs.
+$$extensionOutput //= (
+  replacedCredentials: {
+    credentials: [* bstr],
+  }
+)
+```
+
+This extension will return the list of credential IDs (if any) that were shadowed as a result of running the make credential request.
+
+### Relying party vs client platform allow-lists
+
+Client platforms synthesize allow-lists for some requests. For example, when servicing a conditional mediation request, the platform will first enumerate credentials silently. After the user picks a credential, the platform will issue an allow-list request with a single credential on it to the authenticator.
+
+We need to ensure that these requests don't result in deleting credentials, since the allow-list is not a reflection of the relying party's view of the list of credentials. We'll introduce a `cleanUpAllowed` boolean to get assertion requests that will be `true` when the allow-list comes from the relying party, and `false` if it was synthesized by the platform. The default value will be `false` so that platforms that are not yet aware of it but synthesize allow-lists from credential probing (e.g. Windows 10) don't erase valid credentials.
+
+This flag needs to be exposed at the CTAP level, and also by each OS-level API that supports silent credential discovery.
+
+### CTAP authenticators
+
+Backing up and restoring overridden credentials should be a mandatory capability in the next CTAP version.
+
+#### *Storage requirements*
+
+Storing backed up credentials may increase the memory requirements for security keys. It's possible to reuse the same source of entropy for different key algorithms and for the extension secrets, though always rotating to the same key for the same algorithm is undesirable.
+
+One possible way to do this would be to store a single "large" source of entropy per `(user, RP)` pair plus a comparatively smaller randomly chosen suffix per credential, deriving per-credential keys and extension secrets using a domain-separated KDF. Credential IDs would point to an entropy + suffix pair, where the suffix is randomized to reasonably avoid collisions.
+
+#### *Credential management commands*
+
+CTAP supports a [suite of commands to manage credentials](https://fidoalliance.org/specs/fido-v2.3-ps-20260226/fido-client-to-authenticator-protocol-v2.3-ps-20260226.html#authenticatorCredentialManagement). Client platforms expose settings pages that let users view and delete credentials using these commands.
+
+To maintain backwards compatibility, credential management enumeration commands will only surface the most recent credential on the list. `deleteCredential` and `updateUserInformation` will operate on the complete list of credentials.
+
 ### Stateless credentials
 
 An interesting feature of stateless credentials is that they already behave as if having this capability today for every credential ever created. However, it's impossible for the authenticator to know the list of stateless credentials it has issued. Thus, `existingCredentials` will return `[]` for stateless credentials. This shouldn't matter much since the only way to get an assertion for a stateless credential is by providing an allow-list anyway.
+
+### Interaction with `excludeCredentials`
+
+Authenticators will be excluded from a make credential request if any credential on `excludeCredentials` matches a stored credential, including shadowed ones.
+
+### Interaction with the [signal API](https://w3c.github.io/webauthn/#sctn-signal-methods)
+
+Signal methods referring to the most recent credential will operate on all credentials as if they were one for backwards compatibility and ease of deployment.
+
+#### ***`signalCurrentUserDetails`***
+
+This method will be updated to operate on every credential, including shadowed ones.
+
+#### ***`signalUnknownCredential`***
+
+There is no valid use case for calling this method with shadowed credential IDs.
+
+* If the passed credential ID matches the back of the list, all the credentials in the list are hidden or erased.
+* Otherwise, this likely indicates a bug on the relying party or the authenticator. Don't do anything.
+
+#### ***`signalAllAcceptedCredentials`***
+
+`signalAllAcceptedCredentials` will provide a secondary recovery path for authenticators that support the signal API. For example, suppose a user visits a management screen that allows them to register a new passkey overriding an existing one, but the update doesn't make it to the server. At any point after, and before the user ever tries to sign in with that passkey, the relying party may call `signalAllAcceptedCredentials` with the credential ID for their previous passkey. This will recover the credential.
+
+There is no valid use case for calling this method with an allow list matching more than one credential per authenticator and user ID.
+
+The steps for processing this method should be updated to match the processing steps for allow-list requests:
+
+* The authenticator will attempt to find the most recent matching credential on the credential ID list.
+* If no credential is found, all credentials for the user are marked as hidden or erased.
+* Otherwise,
+  * The matching credential is revealed if previously hidden.
+  * Any other credentials are erased.
 
 ## Algorithm upgrade extension
 
@@ -89,12 +177,26 @@ Our proposal is that the relying party needs to be able to create a new credenti
 dictionary AuthenticationExtensionsAlgUpgradeInputs {
   // Parameters for the new credential.
   required sequence<PublicKeyCredentialParameters> pubKeyCredParams;
-}
+};
+
+partial dictionary AuthenticationExtensionsClientInputs {
+  AuthenticationExtensionsAlgUpgradeInputs algUpgrade;
+};
 
 dictionary AuthenticationExtensionsAlgUpgradeOutputs {
   // Make credential authenticator data.
   ArrayBuffer authenticatorData;
 };
+
+partial dictionary AuthenticationExtensionsClientOutputs {
+  AuthenticationExtensionsAlgUpgradeOutputs algUpgrade;
+};
+
+$$extensionInput //= (
+  algUpgrade: {
+    pubKeyCredParams: [* { type: tstr, alg: int }],
+  }
+)
 
 // Signed extension outputs.
 $$extensionOutput //= (
@@ -107,7 +209,7 @@ $$extensionOutput //= (
 
 Upon receiving this extension, a capable authenticator will examine the list of algorithms on `pubKeyCredParams`, finding the first algorithm `alg` it supports. If a credential for the RPID and user id with `alg` exists, the authenticator will complete the get assertion operation like usual.
 
-Otherwise, the authenticator will create a new credential with `alg` and generate a corresponding `authenticatorData` structure. The authenticator will then use the old credential to generate a normal assertion, including the new `authenticatorData` as part of the signed extension outputs. This operation transfers trust from the original to the newly created credential[^2].
+Otherwise, the authenticator will create a new credential with `alg` and generate a corresponding `authenticatorData` structure. The authenticator will then use the old credential to generate a normal assertion, including the new `authenticatorData` as part of the signed extension outputs. This operation transfers trust from the original to the newly created credential[^1].
 
 Only authenticators supporting restoring credentials will be eligible to expose this extension.
 
@@ -123,7 +225,7 @@ When it makes sense, extension secrets are transferred from the original credent
 
 #### *Credential Manager Trust Group (CMTG) keys*
 
-[CMTG keys](http://go/chrome-cmtg) are specified to be the same algorithm as the private key.
+CMTG keys are specified to be the same algorithm as the private key.
 
 The current specification indicates that a single CMTG key may be returned by an assertion request. We should [change](https://github.com/w3c/webauthn/issues/2472) this to instead return a list of keys. On an assertion, the authenticator will check the list of eligible CMTG keys. If the list does not contain any keys using the selected algorithm, a new CMTG key is minted and returned alongside the existing key. This lets us transfer trust from the previous key to the new one.
 
@@ -165,40 +267,11 @@ New credentials will copy the `credProtect` value from the previous credential.
 
 ### CTAP authenticators
 
-Security keys don't have screens for the user to select a credential[^3]. For empty allow-list requests, they return a list of assertions to the client platform, which displays them to the user to select. It would not be desirable to have the security key upgrade credentials the user hasn't selected. Allow list requests, on the other hand, only ever return a single credential, so they don't have this problem.
+Security keys don't have screens for the user to select a credential[^2]. For empty allow-list requests, they return a list of assertions to the client platform, which displays them to the user to select. It would not be desirable to have the security key upgrade credentials the user hasn't selected. Allow list requests, on the other hand, only ever return a single credential, so they don't have this problem.
 
 We should specify a mirror of this extension on CTAP that only works for requests that resolve to a single credential. If a request resolves to more than one credential, the extension will not be processed.
 
-In order to support this for empty allow-list requests, client platforms will use the [credential management commands to enumerate credentials for the RP ID](https://fidoalliance.org/specs/fido-v2.3-ps-20260226/fido-client-to-authenticator-protocol-v2.3-ps-20260226.html#enumeratingCredentials). First, the platform will request a tap for a new pin token. Then, it will enumerate the credentials to show the UI. Finally, the platform will issue a get assertion command with an allow list containing the selected credential. In some cases, like NFC security keys, this may result in needing another tap. For USB security keys, this should not result in an extra tap, as the user presence is consumed only after the get assertion request.
-
-### Interaction with the [signal API](https://w3c.github.io/webauthn/#sctn-signal-methods)
-
-Signal methods referring to the most recent credential will operate on all credentials as if they were one for backwards compatibility and ease of deployment.
-
-#### ***`signalCurrentUserDetails`***
-
-This method will be updated to operate on every credential, including shadowed ones.
-
-#### ***`signalUnknownCredential`***
-
-There is no valid use case for calling this method with shadowed credential IDs.
-
-* If the passed credential ID matches the back of the list, all the credentials in the list are hidden or erased.
-* Otherwise, this likely indicates a bug on the relying party or the authenticator. Don't do anything.
-
-#### ***`signalAllAcceptedCredentials`***
-
-`signalAllAcceptedCredentials` will provide a secondary recovery path for authenticators that support the signal API. For example, suppose a user visits a management screen that allows them to register a new passkey overriding an existing one, but the update doesn't make it to the server. At any point after, and before the user ever tries to sign in with that passkey, the relying party may call `signalAllAcceptedCredentials` with the credential ID for their previous passkey. This will recover the credential.
-
-There is no valid use case for calling this method with an allow list matching more than one credential per authenticator and user ID.
-
-The steps for processing this method should be updated to match the processing steps for allow-list requests:
-
-* The authenticator will attempt to find the most recent matching credential on the credential ID list.
-* If no credential is found, all credentials for the user are marked as hidden or erased.
-* Otherwise,
-  * The matching credential is revealed if previously hidden.
-  * Any other credentials are erased.
+In order to support this for empty allow-list requests, client platforms will use the [credential management commands to enumerate credentials for the RP ID](https://fidoalliance.org/specs/fido-v2.3-ps-20260226/fido-client-to-authenticator-protocol-v2.3-ps-20260226.html#enumeratingCredentials). First, the platform will request a tap for a new pin token. Then, it will enumerate the credentials to show the UI. Finally, the platform will issue a get assertion command with an allow list containing the selected credential (with `cleanUpAllowed` set to `false`). In some cases, like NFC security keys, this may result in needing another tap. For USB security keys, this should not result in an extra tap, as the user presence is consumed only after the get assertion request.
 
 ## Relying party actions
 
@@ -231,7 +304,7 @@ fetch('webauthn/assert', {
 // [Validate the assertion.]
 
 let cborExtensions = parseExtensions(assertion.response.authenticatorData);
-let newCredential = cborExtensions.algUpgrade?.authenticatorData;
+let newCredential = cborExtensions.algUpgrade?.authData;
 if (newCredential) {
   // [Replace the user's credential.]
 }
@@ -244,7 +317,7 @@ For a relying party to switch to a new algorithm, it should be enough to update 
 
 ### Recovering from an upgrade that doesn't make it to the server
 
-Suppose a relying party `bank.com` uses security keys as a second factor and would like to upgrade from algorithm A to algorithm B. The new credential B doesn't make it to the server, because the user lost their internet connection. Next time the user signs in, `bank.com` sends an allow-list that contains A but no B. The authenticator can return an assertion for A[^4] and clean up B. Notably, `bank.com` didn't have to do anything to be protected against this side effect.
+Suppose a relying party `bank.com` uses security keys as a second factor and would like to upgrade from algorithm A to algorithm B. The new credential B doesn't make it to the server, because the user lost their internet connection. Next time the user signs in, `bank.com` sends an allow-list that contains A but no B. The authenticator can return an assertion for A[^3] and clean up B. Notably, `bank.com` didn't have to do anything to be protected against this side effect.
 
 Usernameless flows are not quite so fortunate. Suppose `shrine.com` uses passkeys as a primary factor and is in the same situation. `shrine.com` sends an empty allow-list request and the passkey provider returns passkey B, which `shrine.com` does not recognize. `shrine.com` can perform the following operations:
 
@@ -275,8 +348,8 @@ The signal API relies on each user being assigned a single user handle, and to s
 
 If a relying party were to repeat user handles between their users, their implementation would be fundamentally broken as they wouldn't support having more than one user credential on the same authenticator. Supporting such relying parties is a non-goal.
 
-[^2]:  As an alternative, we could include a hash of the `authenticatorData` or a hash of the credential ID \+ COSE key. However, it's not clear if this extra complexity is warranted.
+[^1]:  As an alternative, we could include a hash of the `authenticatorData` or a hash of the credential ID \+ COSE key. However, it's not clear if this extra complexity is warranted.
 
-[^3]:  CTAP supports this feature, but I've yet to see one of these keys.
+[^2]:  CTAP supports this feature, but I've yet to see one of these keys.
 
-[^4]:  An interesting feature of stateless credentials is that they already behave as if having this capability today. Unfortunately, it's not currently possible to tell if a given security key credential is stateless or resident. Non-discoverable credentials are not guaranteed to be stateless.
+[^3]:  An interesting feature of stateless credentials is that they already behave as if having this capability today. Unfortunately, it's not currently possible to tell if a given security key credential is stateless or resident. Non-discoverable credentials are not guaranteed to be stateless.
