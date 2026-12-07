@@ -8046,6 +8046,119 @@ Note: A reported credential may still be usable with an explicit {{PublicKeyCred
     If a [=[RP]=] uses this output to retire [=credential records=], it should act only on records for the account and [=RP ID=]
     of the current [=registration ceremony=], and only after successfully storing the new [=credential record=].
 
+### Restore Credentials Extension (<dfn>restoreCredentials</dfn>) ### {#sctn-restore-credentials-extension}
+
+[=restoreCredentials|This=] [=authentication extension=] reports the [=credential IDs=] of other [=discoverable credentials=]
+still stored in the [=authenticator=]'s [=credentials map=] for the same ([=RP ID=], [=user handle=])
+as the credential used to generate the [=assertion=].
+A [=[RP]=] can use these IDs to retry authentication when it has no [=credential record=] for the credential that produced the assertion.
+
+: Extension identifier
+:: `restoreCredentials`
+
+: Operation applicability
+:: [=authentication extension|Authentication=]
+
+: Client extension input
+:: The value [TRUE] requests this extension.
+    The [=client=] MUST ignore this extension if the input is absent or [FALSE].
+
+    <xmp class="idl">
+    partial dictionary AuthenticationExtensionsClientInputs {
+        boolean restoreCredentials;
+    };
+    partial dictionary AuthenticationExtensionsClientInputsJSON {
+        boolean restoreCredentials;
+    };
+    </xmp>
+
+: Client extension processing
+:: When [[#sctn-getAssertion|generating an authentication assertion]]:
+        1. If {{AuthenticationExtensionsClientInputs/restoreCredentials}} is present
+            and has the value [TRUE], set the [=authenticator extension input=]
+            to the [=CBOR=] boolean [TRUE].
+        1. After a successful [=authenticatorGetAssertion=] operation, if the returned
+            [=unsigned extension output=] contains an incorrect response,
+            stop processing this extension and return no output.
+        1. Let |existingCredentials| be an empty [=list=] of {{ArrayBuffer}}.
+        1. [=list/For each=] byte string |entry| in the `existingCredentials` array:
+            1. Let |credentialID| be a new {{ArrayBuffer}}, created using |global|'s [=%ArrayBuffer%=],
+                containing the bytes of |entry|.
+            1. [=list/Append=] |credentialID| to |existingCredentials|.
+        1. Set {{AuthenticationExtensionsClientOutputs/restoreCredentials}} to a {{RestoreCredentialsOutput}}
+            whose {{RestoreCredentialsOutput/existingCredentials}} member is |existingCredentials|.
+
+: Client extension output
+:: A present {{RestoreCredentialsOutput/existingCredentials}} member contains the reported
+    [=credential IDs=] in the order returned by the authenticator.
+    {{PublicKeyCredential/toJSON()}} represents each ID using [=base64url encoding=].
+
+    <xmp class="idl">
+    dictionary RestoreCredentialsOutput {
+        required sequence<ArrayBuffer> existingCredentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputs {
+        RestoreCredentialsOutput restoreCredentials;
+    };
+
+    dictionary RestoreCredentialsOutputJSON {
+        required sequence<Base64URLString> existingCredentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputsJSON {
+        RestoreCredentialsOutputJSON restoreCredentials;
+    };
+    </xmp>
+
+: Authenticator extension input
+:: The [=CBOR=] value [TRUE] requests this extension.
+    The [=authenticator=] MUST ignore this extension if the input is absent or [FALSE].
+
+    <xmp class="example" highlight="cddl">
+    $$extensionInput //= (
+      restoreCredentials: true
+    )
+    </xmp>
+
+: Authenticator extension processing
+::  When computing |processedUnsignedExtensions| in [=authenticatorGetAssertion=],
+    after any cleanup permitted by |cleanUpAllowed|:
+        1. Let |existingCredentialIDs| be a new empty [=list=].
+        1. Let |userHandle| be <code>|selectedCredential|.[=public key credential source/userHandle=]</code>,
+        1. If |userHandle| is not null and this [=authenticator=]'s
+            [=credential map=] [(|rpId|, |userHandle|)] [=map/exists=]:
+            1. Let |credentialList| be that entry.
+            1. If |credentialList| [=list/contains=] |selectedCredential|,
+                then [=list/for each=] |source| in |credentialList|,
+                1. If |source| differs from |selectedCredential|,
+                    [=list/append=] <code>|source|.[=public key credential source/id=]</code>
+                    to |existingCredentialIDs|.
+        1. In [=unsigned extension output=] add a [=map/key=] `restoreCredentials` which has a [=map/value=] of
+            a [=CBOR=] map with an `existingCredentials` member which is an array whose value is
+            |existingCredentialIDs| where each element is encoded as a byte string.
+
+    Note: A [=server-side credential=] yields an empty array.
+        The credential selection and cleanup steps of [=authenticatorGetAssertion=]
+        apply independently of this extension.
+
+: Authenticator extension output
+::
+    <xmp class="example" highlight="cddl">
+    $$unsignedExtensionOutput //= (
+      restoreCredentials: {
+        existingCredentials: [*bstr],
+      }
+    )
+    </xmp>
+
+Note: If the [=[RP]=] has no [=credential record=] for the asserted credential,
+    it cannot verify the [=assertion signature=].
+    It may use `existingCredentials` as a hint to make a new request with
+    {{PublicKeyCredentialRequestOptions/allowCredentials}} limited to matching
+    [=credential records=] it still accepts for the applicable [=user account=] and [=RP ID=].
+    Authentication succeeds only after the [=[RP]=] [[#sctn-verifying-assertion|verifies the resulting assertion]].
+
 # User Agent Automation # {#sctn-automation}
 
 For the purposes of user agent automation and [=web application=] testing, this document defines a number of [[WebDriver]] [=extension commands=].
