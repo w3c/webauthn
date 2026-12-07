@@ -8043,6 +8043,116 @@ Note: A reported credential may still be usable with an explicit {{PublicKeyCred
     If a [=[RP]=] uses this output to retire [=credential records=], it should act only on records for the account and [=RP ID=]
     of the current [=registration ceremony=], and only after successfully storing the new [=credential record=].
 
+### Related Credentials Extension (<dfn>relatedCredentials</dfn>) ### {#sctn-restore-credentials-extension}
+
+[=relatedCredentials|This=] [=authentication extension=] reports the [=credential IDs=] of other [=discoverable credentials=]
+still stored in the [=authenticator=]'s [=credentials map=] for the same ([=RP ID=], [=user handle=])
+as the credential used to generate the [=assertion=].
+A [=[RP]=] can use these IDs to retry authentication when it has no [=credential record=] for the credential that produced the assertion.
+
+: Extension identifier
+:: `relatedCredentials`
+
+: Operation applicability
+:: [=authentication extension|Authentication=]
+
+: Client extension input
+:: The value [TRUE] requests this extension.
+    The [=client=] MUST ignore this extension if the input is absent or [FALSE].
+
+    <xmp class="idl">
+    partial dictionary AuthenticationExtensionsClientInputs {
+        boolean relatedCredentials;
+    };
+    partial dictionary AuthenticationExtensionsClientInputsJSON {
+        boolean relatedCredentials;
+    };
+    </xmp>
+
+: Client extension processing
+:: When [[#sctn-getAssertion|generating an authentication assertion]]:
+        1. If {{AuthenticationExtensionsClientInputs/relatedCredentials}} is present
+            and has the value [TRUE], set the [=authenticator extension input=]
+            to the [=CBOR=] boolean [TRUE].
+        1. After a successful [=authenticatorGetAssertion=] operation, if the returned
+            [=unsigned extension output=] contains an incorrect response,
+            stop processing this extension and return no output.
+        1. Let |existingCredentialList| be an empty [=list=] of {{ArrayBuffer}}.
+        1. [=list/For each=] byte string |entry| in the `relatedCredentials` array of the authenticator extension output:
+            1. Let |credentialID| be a new {{ArrayBuffer}}, created using |global|'s [=%ArrayBuffer%=],
+                containing the bytes of |entry|.
+            1. [=list/Append=] |credentialID| to |existingCredentialList|.
+        1. Set {{AuthenticationExtensionsClientOutputs/relatedCredentials}} to a {{RelatedCredentialsOutput}}
+            whose {{RelatedCredentialsOutput/existingCredentials}} member is |existingCredentialList|.
+
+: Client extension output
+:: A present {{RelatedCredentialsOutput/existingCredentials}} member contains the reported
+    [=credential IDs=] in the order returned by the authenticator.
+    {{PublicKeyCredential/toJSON()}} represents each ID using [=base64url encoding=].
+
+    <xmp class="idl">
+    dictionary RelatedCredentialsOutput {
+        required sequence<ArrayBuffer> existingCredentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputs {
+        RelatedCredentialsOutput relatedCredentials;
+    };
+
+    dictionary RelatedCredentialsOutputJSON {
+        required sequence<Base64URLString> existingCredentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputsJSON {
+        RelatedCredentialsOutputJSON relatedCredentials;
+    };
+    </xmp>
+
+: Authenticator extension input
+:: The [=CBOR=] value [TRUE] requests this extension.
+    The [=authenticator=] MUST ignore this extension if the input is absent or [FALSE].
+
+    <xmp class="example" highlight="cddl">
+    $$extensionInput //= (
+      relatedCredentials: true
+    )
+    </xmp>
+
+: Authenticator extension processing
+::  When computing |processedUnsignedExtensions| in [=authenticatorGetAssertion=],
+    after any cleanup permitted by |cleanUpAllowed|:
+        1. Let |existingCredentialIDs| be a new empty [=list=].
+        1. Let |userHandle| be <code>|selectedCredential|.[=public key credential source/userHandle=]</code>,
+        1. If |userHandle| is not null and this [=authenticator=]'s
+            [=credential map=] [(|rpId|, |userHandle|)] [=map/exists=]:
+            1. Let |credentialList| be that entry.
+            1. If |credentialList| [=list/contains=] |selectedCredential|,
+                then [=list/for each=] |source| in |credentialList|,
+                1. If |source| differs from |selectedCredential|,
+                    [=list/append=] <code>|source|.[=public key credential source/id=]</code>
+                    to |existingCredentialIDs|.
+        1. In [=unsigned extension output=] add a [=map/key=] `relatedCredentials` which has a [=map/value=]
+            of a [=CBOR=] array whose value is |existingCredentialIDs| where each element is encoded as a byte string.
+
+    Note: A [=server-side credential=] yields an empty array.
+        The credential selection and cleanup steps of [=authenticatorGetAssertion=]
+        apply independently of this extension.
+
+: Authenticator extension output
+::
+    <xmp class="example" highlight="cddl">
+    $$unsignedExtensionOutput //= (
+      relatedCredentials: [*bstr],
+    )
+    </xmp>
+
+Note: If the [=[RP]=] has no [=credential record=] for the asserted credential,
+    it cannot verify the [=assertion signature=].
+    It may use `existingCredentials` as a hint to make a new request with
+    {{PublicKeyCredentialRequestOptions/allowCredentials}} limited to matching
+    [=credential records=] it still accepts for the applicable [=user account=] and [=RP ID=].
+    Authentication succeeds only after the [=[RP]=] [[#sctn-verifying-assertion|verifies the resulting assertion]].
+
 # User Agent Automation # {#sctn-automation}
 
 For the purposes of user agent automation and [=web application=] testing, this document defines a number of [[WebDriver]] [=extension commands=].
@@ -8122,6 +8232,12 @@ Additionally, [=extension capabilities=] are defined for every [=authenticator e
                 <td>`"webauthn:extension:replacedCredentials"`<td>
                 <td>boolean</td>
                 <td>Indicates whether the [=endpoint node=] WebAuthn WebDriver implementation supports the [=replacedCredentials=] extension.</td>
+            </tr>
+            <tr>
+                <td>relatedCredentials Extension Support</td>
+                <td>`"webauthn:extension:relatedCredentials"`</td>
+                <td>boolean</td>
+                <td>Indicates whether the [=endpoint node=] WebAuthn WebDriver implementation supports the [=relatedCredentials=] extension.</td>
             </tr>
         </tbody>
     </table>
