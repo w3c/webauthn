@@ -14,7 +14,7 @@ inject() {
   sed "/${BEGIN_TAG}/,\$d" < ../index.bs > index.bs.new
 
   # Print the generated content block
-  uv run python "${SCRIPT}" >> index.bs.new
+  uv run python "${SCRIPT}" | sed --silent "/${BEGIN_TAG}/,/${END_TAG}/p" >> index.bs.new
 
   # Print everything after the generated content block
   sed "0,/${END_TAG}/d" < ../index.bs >> index.bs.new
