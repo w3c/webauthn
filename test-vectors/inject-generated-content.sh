@@ -29,6 +29,7 @@ if [[ "$1" == "--check" ]]; then
   fi
 fi
 
+inject packed-attestation-cert-example.py
 inject webauthn-test-vectors.py
 inject webauthn-prf-test-vectors.py
 
