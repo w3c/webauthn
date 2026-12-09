@@ -12,7 +12,7 @@ inject() {
   sed "/<!-- ${BLOCK_TAG} -->/,\$d" < ../index.bs > index.bs.new
 
   # Print the generated content block
-  poetry run python "${SCRIPT}" >> index.bs.new
+  uv run python "${SCRIPT}" >> index.bs.new
 
   # Print everything after the generated content block
   sed "0,/<!-- END ${BLOCK_TAG} -->/d" < ../index.bs >> index.bs.new
@@ -27,7 +27,6 @@ if [[ "$1" == "--check" ]]; then
   fi
 fi
 
-poetry install
 inject webauthn-test-vectors.py
 inject webauthn-prf-test-vectors.py
 
