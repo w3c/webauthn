@@ -7,15 +7,17 @@ set -e
 inject() {
   SCRIPT="$1"
   BLOCK_TAG="GENERATED CONTENT: Use test-vectors\/${SCRIPT}"
+  BEGIN_TAG="<!-- ${BLOCK_TAG} -->"
+  END_TAG="<!-- END ${BLOCK_TAG} -->"
 
   # Print everything before the generated content block
-  sed "/<!-- ${BLOCK_TAG} -->/,\$d" < ../index.bs > index.bs.new
+  sed "/${BEGIN_TAG}/,\$d" < ../index.bs > index.bs.new
 
   # Print the generated content block
-  uv run python "${SCRIPT}" >> index.bs.new
+  uv run python "${SCRIPT}" | sed --silent "/${BEGIN_TAG}/,/${END_TAG}/p" >> index.bs.new
 
   # Print everything after the generated content block
-  sed "0,/<!-- END ${BLOCK_TAG} -->/d" < ../index.bs >> index.bs.new
+  sed "0,/${END_TAG}/d" < ../index.bs >> index.bs.new
 
   mv index.bs.new ../index.bs
 }
@@ -27,6 +29,7 @@ if [[ "$1" == "--check" ]]; then
   fi
 fi
 
+inject packed-attestation-cert-example.py
 inject webauthn-test-vectors.py
 inject webauthn-prf-test-vectors.py
 
