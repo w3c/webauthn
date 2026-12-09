@@ -441,7 +441,7 @@ def gen_packed_self_attestation(gen_rand, challenge, credential_id_length, priva
     return att_obj, client_data
 
 
-def gen_packed_attestation(gen_rand, challenge, credential_id_length, public_key, origin=DEFAULT_ORIGIN, cross_origin=False, add_top_origin=False):
+def gen_packed_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key, origin=DEFAULT_ORIGIN, cross_origin=False, add_top_origin=False):
     client_data = gen_client_data(
         gen_rand,
         "webauthn.create",
@@ -469,7 +469,7 @@ def gen_packed_attestation(gen_rand, challenge, credential_id_length, public_key
     return att_obj, client_data
 
 
-def gen_tpm_attestation_statement(gen_rand, auth_data: AuthenticatorData, clientDataJSON: bytes):
+def gen_tpm_attestation_statement(att_ca_cert, att_ca_key, gen_rand, auth_data: AuthenticatorData, clientDataJSON: bytes):
     tpm_magic = base64.b64decode('/1RDRw==')
     tpm_type = base64.b64decode('gBc=')
 
@@ -537,7 +537,7 @@ def gen_tpm_attestation_statement(gen_rand, auth_data: AuthenticatorData, client
     }
 
 
-def gen_tpm_attestation(gen_rand, challenge, credential_id_length, public_key, origin=DEFAULT_ORIGIN):
+def gen_tpm_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key, origin=DEFAULT_ORIGIN):
     client_data = gen_client_data(gen_rand, "webauthn.create", challenge, origin=origin)
 
     aaguid = next_prand(gen_rand, "aaguid", 16)
@@ -545,7 +545,7 @@ def gen_tpm_attestation(gen_rand, challenge, credential_id_length, public_key, o
     att_cred_data = AttestedCredentialData.create(aaguid, credential_id, public_key)
     auth_data = gen_attestation_auth_data(gen_rand, RP_ID_HASH, 0x41, 0, att_cred_data, None)
 
-    att_obj = AttestationObject.create("tpm", auth_data, gen_tpm_attestation_statement(gen_rand, auth_data, client_data))
+    att_obj = AttestationObject.create("tpm", auth_data, gen_tpm_attestation_statement(att_ca_cert, att_ca_key, gen_rand, auth_data, client_data))
 
     print()
     print(f"clientDataJSON = h'{client_data.hex()}'")
@@ -553,7 +553,7 @@ def gen_tpm_attestation(gen_rand, challenge, credential_id_length, public_key, o
     return att_obj, client_data
 
 
-def gen_android_key_attestation(gen_rand, challenge, credential_id_length, private_key, public_key, origin=DEFAULT_ORIGIN):
+def gen_android_key_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, private_key, public_key, origin=DEFAULT_ORIGIN):
     client_data = gen_client_data(gen_rand, "webauthn.create", challenge, origin=origin)
 
     aaguid = next_prand(gen_rand, "aaguid", 16)
@@ -574,7 +574,7 @@ def gen_android_key_attestation(gen_rand, challenge, credential_id_length, priva
     return att_obj, client_data
 
 
-def gen_apple_attestation(gen_rand, challenge, credential_id_length, private_key, public_key, origin=DEFAULT_ORIGIN):
+def gen_apple_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, private_key, public_key, origin=DEFAULT_ORIGIN):
     client_data = gen_client_data(gen_rand, "webauthn.create", challenge, origin=origin)
 
     aaguid = next_prand(gen_rand, "aaguid", 16)
@@ -593,7 +593,7 @@ def gen_apple_attestation(gen_rand, challenge, credential_id_length, private_key
     return att_obj, client_data
 
 
-def gen_fido_u2f_attestation(gen_rand, challenge, credential_id_length, public_key, origin=DEFAULT_ORIGIN):
+def gen_fido_u2f_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key, origin=DEFAULT_ORIGIN):
     client_data = gen_client_data(gen_rand, "webauthn.create", challenge, origin=origin)
 
     aaguid = next_prand(gen_rand, "aaguid", 16)
@@ -725,6 +725,8 @@ def test_vectors_packed_self_ecdsa(
 def test_vectors_packed_ecdsa(
         description,
         info,
+        att_ca_cert,
+        att_ca_key,
         private_key_length,
         crv,
         cose_class,
@@ -743,7 +745,7 @@ def test_vectors_packed_ecdsa(
     print()
     pri_key = ec.derive_private_key(int.from_bytes(next_prand(gen_rand, "credential_private_key", private_key_length), 'big'), crv)
     public_key = cose_class.from_cryptography_key(pri_key.public_key())
-    att_obj, client_data = gen_packed_attestation(gen_rand, challenge, credential_id_length, public_key)
+    att_obj, client_data = gen_packed_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key)
 
     print('</xmp>')
     print()
@@ -765,6 +767,8 @@ def test_vectors_packed_ecdsa(
 def test_vectors_packed_rsa(
         description,
         info,
+        att_ca_cert,
+        att_ca_key,
         cose_class,
         credential_id_length=32,
         challenge_length=32,
@@ -797,7 +801,7 @@ def test_vectors_packed_rsa(
         public_numbers=rsa.RSAPublicNumbers(e=pub_key_e, n=pri_key_p * pri_key_q)
     ).private_key()
     public_key = cose_class.from_cryptography_key(pri_key.public_key())
-    att_obj, client_data = gen_packed_attestation(gen_rand, challenge, credential_id_length, public_key)
+    att_obj, client_data = gen_packed_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key)
 
     print('</xmp>')
     print()
@@ -819,6 +823,8 @@ def test_vectors_packed_rsa(
 def test_vectors_packed_eddsa(
         description,
         info,
+        att_ca_cert,
+        att_ca_key,
         cose_class,
         cryptography_prikey_class,
         private_key_length,
@@ -838,7 +844,7 @@ def test_vectors_packed_eddsa(
 
     pri_key = cryptography_prikey_class.from_private_bytes(next_prand(gen_rand, "private_key", private_key_length))
     public_key = cose_class.from_cryptography_key(pri_key.public_key())
-    att_obj, client_data = gen_packed_attestation(gen_rand, challenge, credential_id_length, public_key)
+    att_obj, client_data = gen_packed_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key)
 
     print('</xmp>')
     print()
@@ -860,6 +866,7 @@ def test_vectors_packed_eddsa(
 def test_vectors_fido_u2f(
         description,
         info,
+        att_ca_cert, att_ca_key,
         credential_id_length=32,
         challenge_length=32,
 ):
@@ -876,7 +883,7 @@ def test_vectors_fido_u2f(
 
     pri_key = ec.derive_private_key(int.from_bytes(next_prand(gen_rand, "credential_private_key", 32), 'big'), ec.SECP256R1())
     public_key = cose.ES256.from_cryptography_key(pri_key.public_key())
-    att_obj, client_data = gen_fido_u2f_attestation(gen_rand, challenge, credential_id_length, public_key)
+    att_obj, client_data = gen_fido_u2f_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key)
 
     print('</xmp>')
     print()
@@ -898,6 +905,8 @@ def test_vectors_fido_u2f(
 def test_vectors_tpm_ecdsa(
         description,
         info,
+        att_ca_cert,
+        att_ca_key,
         private_key_length,
         crv,
         cose_class,
@@ -917,7 +926,7 @@ def test_vectors_tpm_ecdsa(
 
     pri_key = ec.derive_private_key(int.from_bytes(next_prand(gen_rand, "credential_private_key", private_key_length), 'big'), crv)
     public_key = cose_class.from_cryptography_key(pri_key.public_key())
-    att_obj, client_data = gen_tpm_attestation(gen_rand, challenge, credential_id_length, public_key)
+    att_obj, client_data = gen_tpm_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, public_key)
 
     print('</xmp>')
     print()
@@ -939,6 +948,7 @@ def test_vectors_tpm_ecdsa(
 def test_vectors_android_key_ecdsa(
         description,
         info,
+        att_ca_cert, att_ca_key,
         private_key_length,
         crv,
         cose_class,
@@ -958,7 +968,7 @@ def test_vectors_android_key_ecdsa(
 
     pri_key = ec.derive_private_key(int.from_bytes(next_prand(gen_rand, "credential_private_key", private_key_length), 'big'), crv)
     public_key = cose_class.from_cryptography_key(pri_key.public_key())
-    att_obj, client_data = gen_android_key_attestation(gen_rand, challenge, credential_id_length, pri_key, public_key)
+    att_obj, client_data = gen_android_key_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, pri_key, public_key)
 
     print('</xmp>')
     print()
@@ -980,6 +990,7 @@ def test_vectors_android_key_ecdsa(
 def test_vectors_apple_ecdsa(
         description,
         info,
+        att_ca_cert, att_ca_key,
         private_key_length,
         crv,
         cose_class,
@@ -999,7 +1010,7 @@ def test_vectors_apple_ecdsa(
 
     pri_key = ec.derive_private_key(int.from_bytes(next_prand(gen_rand, "credential_private_key", private_key_length), 'big'), crv)
     public_key = cose_class.from_cryptography_key(pri_key.public_key())
-    att_obj, client_data = gen_apple_attestation(gen_rand, challenge, credential_id_length, pri_key, public_key)
+    att_obj, client_data = gen_apple_attestation(att_ca_cert, att_ca_key, gen_rand, challenge, credential_id_length, pri_key, public_key)
 
     print('</xmp>')
     print()
@@ -1018,140 +1029,154 @@ def test_vectors_apple_ecdsa(
     print('</xmp>')
 
 
-
-print("<!-- GENERATED CONTENT: Use test-vectors/webauthn-test-vectors.py -->")
-print('''## Attestation trust root certificate ## {#sctn-test-vectors-attestation-root-cert}
+def main():
+    print("<!-- GENERATED CONTENT: Use test-vectors/webauthn-test-vectors.py -->")
+    print('''## Attestation trust root certificate ## {#sctn-test-vectors-attestation-root-cert}
 
 All examples that include [=attestation=] use the attestation trust root certificate
 given as `attestation_ca_cert` below, encoded in X.509 DER [[RFC5280]]:
 
 <xmp class="example" highlight="cddl">''')
-att_ca_cert, att_ca_key = gen_ca_cert()
-print('</xmp>')
+    att_ca_cert, att_ca_key = gen_ca_cert()
+    print('</xmp>')
 
-test_vectors_none_ecdsa(
-    "## ES256 Credential with No Attestation ## {#sctn-test-vectors-none-es256}",
-    'none.ES256',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-)
+    test_vectors_none_ecdsa(
+        "## ES256 Credential with No Attestation ## {#sctn-test-vectors-none-es256}",
+        'none.ES256',
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+    )
 
-test_vectors_packed_self_ecdsa(
-    "## ES256 Credential with Self Attestation ## {#sctn-test-vectors-packed-self-es256}",
-    'packed-self.ES256',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-)
+    test_vectors_packed_self_ecdsa(
+        "## ES256 Credential with Self Attestation ## {#sctn-test-vectors-packed-self-es256}",
+        'packed-self.ES256',
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+    )
 
-# test_vectors_none_ecdsa(
-#     '## ES256 Credential with subdomain origin ## {#sctn-test-vectors-none-es256-subdomain-origin}',
-#     'none.ES256.subdomain-origin',
-#     32,
-#     ec.SECP256R1(),
-#     cose.ES256,
-#     origin="https://sub.example.org",
-# )
+    # test_vectors_none_ecdsa(
+    #     '## ES256 Credential with subdomain origin ## {#sctn-test-vectors-none-es256-subdomain-origin}',
+    #     'none.ES256.subdomain-origin',
+    #     32,
+    #     ec.SECP256R1(),
+    #     cose.ES256,
+    #     origin="https://sub.example.org",
+    # )
 
-test_vectors_none_ecdsa(
-    '## ES256 Credential with "crossOrigin": true in clientDataJSON ## {#sctn-test-vectors-none-es256-crossOrigin}',
-    'none.ES256.crossOrigin',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-    cross_origin=True,
-    add_top_origin=False,
-)
+    test_vectors_none_ecdsa(
+        '## ES256 Credential with "crossOrigin": true in clientDataJSON ## {#sctn-test-vectors-none-es256-crossOrigin}',
+        'none.ES256.crossOrigin',
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+        cross_origin=True,
+        add_top_origin=False,
+    )
 
-test_vectors_none_ecdsa(
-    '## ES256 Credential with "topOrigin" in clientDataJSON ## {#sctn-test-vectors-none-es256-topOrigin}',
-    'none.ES256.topOrigin',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-    cross_origin=True,
-    add_top_origin=True,
-)
+    test_vectors_none_ecdsa(
+        '## ES256 Credential with "topOrigin" in clientDataJSON ## {#sctn-test-vectors-none-es256-topOrigin}',
+        'none.ES256.topOrigin',
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+        cross_origin=True,
+        add_top_origin=True,
+    )
 
-test_vectors_none_ecdsa(
-    "## ES256 Credential with very long credential ID ## {#sctn-test-vectors-none-es256-long-credential-id}",
-    'none.ES256.long-credential-id',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-    credential_id_length=1023,
-)
+    test_vectors_none_ecdsa(
+        "## ES256 Credential with very long credential ID ## {#sctn-test-vectors-none-es256-long-credential-id}",
+        'none.ES256.long-credential-id',
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+        credential_id_length=1023,
+    )
 
-test_vectors_packed_ecdsa(
-    "## Packed Attestation with ES256 Credential ## {#sctn-test-vectors-packed-es256}",
-    'packed.ES256',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-)
-test_vectors_packed_ecdsa(
-    "## Packed Attestation with ES384 Credential ## {#sctn-test-vectors-packed-es384}",
-    'packed.ES384',
-    48,
-    ec.SECP384R1(),
-    cose.ES384,
-)
-test_vectors_packed_ecdsa(
-    "## Packed Attestation with ES512 Credential ## {#sctn-test-vectors-packed-es512}",
-    'packed.ES512',
-    65,
-    ec.SECP521R1(),
-    cose.ES512,
-    challenge_length=128,
-)
-test_vectors_packed_rsa(
-    "## Packed Attestation with RS256 Credential ## {#sctn-test-vectors-packed-rs256}",
-    'packed.RS256',
-    cose.RS256,
-)
-test_vectors_packed_eddsa(
-    "## Packed Attestation with Ed25519 Credential ## {#sctn-test-vectors-packed-eddsa}",
-    'packed.EdDSA',
-    cose.EdDSA,
-    ed25519.Ed25519PrivateKey,
-    32,
-)
-test_vectors_packed_eddsa(
-    "## Packed Attestation with Ed448 Credential ## {#sctn-test-vectors-packed-ed448}",
-    'packed.Ed448',
-    cose.Ed448,
-    ed448.Ed448PrivateKey,
-    57,
-)
+    test_vectors_packed_ecdsa(
+        "## Packed Attestation with ES256 Credential ## {#sctn-test-vectors-packed-es256}",
+        'packed.ES256',
+        att_ca_cert, att_ca_key,
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+    )
+    test_vectors_packed_ecdsa(
+        "## Packed Attestation with ES384 Credential ## {#sctn-test-vectors-packed-es384}",
+        'packed.ES384',
+        att_ca_cert, att_ca_key,
+        48,
+        ec.SECP384R1(),
+        cose.ES384,
+    )
+    test_vectors_packed_ecdsa(
+        "## Packed Attestation with ES512 Credential ## {#sctn-test-vectors-packed-es512}",
+        'packed.ES512',
+        att_ca_cert, att_ca_key,
+        65,
+        ec.SECP521R1(),
+        cose.ES512,
+        challenge_length=128,
+    )
+    test_vectors_packed_rsa(
+        "## Packed Attestation with RS256 Credential ## {#sctn-test-vectors-packed-rs256}",
+        'packed.RS256',
+        att_ca_cert, att_ca_key,
+        cose.RS256,
+    )
+    test_vectors_packed_eddsa(
+        "## Packed Attestation with Ed25519 Credential ## {#sctn-test-vectors-packed-eddsa}",
+        'packed.EdDSA',
+        att_ca_cert, att_ca_key,
+        cose.EdDSA,
+        ed25519.Ed25519PrivateKey,
+        32,
+    )
+    test_vectors_packed_eddsa(
+        "## Packed Attestation with Ed448 Credential ## {#sctn-test-vectors-packed-ed448}",
+        'packed.Ed448',
+        att_ca_cert, att_ca_key,
+        cose.Ed448,
+        ed448.Ed448PrivateKey,
+        57,
+    )
 
-test_vectors_tpm_ecdsa(
-    "## TPM Attestation with ES256 Credential ## {#sctn-test-vectors-tpm-es256}",
-    'tpm.ES256',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-)
+    test_vectors_tpm_ecdsa(
+        "## TPM Attestation with ES256 Credential ## {#sctn-test-vectors-tpm-es256}",
+        'tpm.ES256',
+        att_ca_cert, att_ca_key,
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+    )
 
-test_vectors_android_key_ecdsa(
-    "## Android Key Attestation with ES256 Credential ## {#sctn-test-vectors-android-key-es256}",
-    'android-key.ES256',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-)
+    test_vectors_android_key_ecdsa(
+        "## Android Key Attestation with ES256 Credential ## {#sctn-test-vectors-android-key-es256}",
+        'android-key.ES256',
+        att_ca_cert, att_ca_key,
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+    )
 
-test_vectors_apple_ecdsa(
-    "## Apple Anonymous Attestation with ES256 Credential ## {#sctn-test-vectors-apple-es256}",
-    'apple.ES256',
-    32,
-    ec.SECP256R1(),
-    cose.ES256,
-)
+    test_vectors_apple_ecdsa(
+        "## Apple Anonymous Attestation with ES256 Credential ## {#sctn-test-vectors-apple-es256}",
+        'apple.ES256',
+        att_ca_cert, att_ca_key,
+        32,
+        ec.SECP256R1(),
+        cose.ES256,
+    )
 
-test_vectors_fido_u2f(
-    "## FIDO U2F Attestation with ES256 Credential ## {#sctn-test-vectors-fido-u2f-es256}",
-    'fido-u2f.ES256',
-)
+    test_vectors_fido_u2f(
+        "## FIDO U2F Attestation with ES256 Credential ## {#sctn-test-vectors-fido-u2f-es256}",
+        'fido-u2f.ES256',
+        att_ca_cert, att_ca_key,
+    )
 
-print("<!-- END GENERATED CONTENT: Use test-vectors/webauthn-test-vectors.py -->")
+    print("<!-- END GENERATED CONTENT: Use test-vectors/webauthn-test-vectors.py -->")
+
+
+if __name__ == '__main__':
+    main()
