@@ -7937,7 +7937,7 @@ This permission MUST be configured per-origin and MUST NOT offer the capability 
 This section defines extensions that are both [=client extensions=] and [=authenticator extensions=].
 
 
-### Signing extension (<dfn for="extension">previewSign5</dfn>) ### {#sctn-sign-extension}
+### Signing extension (<dfn for="extension">previewSign7</dfn>) ### {#sctn-sign-extension}
 
 This [=authenticator extension|authenticator=] [=registration extension=] and [=authentication extension=]
 allows a [=[RP]=] to sign arbitrary data using an asymmetric key pair associated with a [=credential=]
@@ -8007,7 +8007,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
 
 
 : Extension identifier
-:: `previewSign5`
+:: `previewSign7`
 
 : Operation applicability
 :: [=registration extension|Registration=] and [=authentication extension|authentication=]
@@ -8015,7 +8015,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
 : Client extension input
 ::  <xmp class="idl">
     partial dictionary AuthenticationExtensionsClientInputs {
-        AuthenticationExtensionsSignInputs previewSign5;
+        AuthenticationExtensionsSignInputs previewSign7;
     };
 
     dictionary AuthenticationExtensionsSignInputs {
@@ -8058,6 +8058,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     <xmp class="idl">
     dictionary AuthenticationExtensionsSignGenerateKeyInputs {
         required sequence<COSEAlgorithmIdentifier> algorithms;
+        boolean prioritizeOverParent = false;
     };
     </xmp>
 
@@ -8066,6 +8067,28 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         ::  A list of acceptable signature algorithms, ordered from most preferred to least preferred.
             The [=authenticator=] will create a signing key pair for the most preferred algorithm possible.
             If none of the listed algorithms are supported, the [=registration ceremony=] fails.
+
+        :   <dfn>prioritizeOverParent</dfn>
+        ::  If set to [TRUE] in a [=registration ceremony=],
+            then {{AuthenticationExtensionsSignGenerateKeyInputs/algorithms}} takes precedence
+            over {{PublicKeyCredentialCreationOptions/pubKeyCredParams}}.
+            Has no effect in [=authentication ceremonies=].
+
+            For example, if the [=authenticator=] supports ML-DSA-44 (`-48`)
+            but cannot support this algorithm for both the top-level [=credential=] and the signing key
+            simultaneously,
+            then with <code>{{AuthenticationExtensionsSignGenerateKeyInputs/algorithms}}: [-48, -7]</code>
+            and <code>{{PublicKeyCredentialCreationOptions/pubKeyCredParams}}: [-48, -7]</code>:
+
+            - With <code>{{AuthenticationExtensionsSignGenerateKeyInputs/prioritizeOverParent}}: true</code>,
+                the [=authenticator=] first picks ML-DSA-44 (`-48`) as the signing key algorithm
+                and considers {{PublicKeyCredentialCreationOptions/pubKeyCredParams}} second.
+                The top-level credential therefore falls back to ES256 (`-7`).
+
+            - With <code>{{AuthenticationExtensionsSignGenerateKeyInputs/prioritizeOverParent}}: false</code> or unspecified,
+                the [=authenticator=] first picks ML-DSA-44 (`-48`) as the top-level credential key algorithm
+                and considers {{AuthenticationExtensionsSignGenerateKeyInputs/algorithms}} second.
+                The signing key algorithm therefore falls back to ES256 (`-7`).
     </div>
 
     <xmp class="idl">
@@ -8093,18 +8116,18 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
 
             Note: Depending on the signing algorithm,
             this may or may not need to be pre-hashed by the [=[RP]=].
-            See for example [[I-D.cose-2p-algs]] for some definitions of signature algorithms
+            See for example [[I-D.cose-split-algs]] for some definitions of signature algorithms
             that expect the [=[RP]=] to pre-hash the data to be signed.
 
         :   <dfn>additionalArgs</dfn>
         ::  Additional arguments to the signing algorithm, if needed.
-            If present, this MUST contain a CBOR map encoding a COSE_Sign_Args object [[!I-D.cose-2p-algs]].
+            If present, this MUST contain a CBOR map encoding a COSE_Sign_Args object [[!I-D.cose-split-algs]].
             Refer to the definition of the COSE algorithm identifier for how to construct this value;
             if no instruction is given, omit this member.
     </div>
 
     {{COSESignArgs}} is a type alias for a {{BufferSource}}
-    that MUST contain a CBOR map encoding a COSE_Sign_Args object [[!I-D.cose-2p-algs]].
+    that MUST contain a CBOR map encoding a COSE_Sign_Args object [[!I-D.cose-split-algs]].
 
 
 : Client extension processing
@@ -8114,9 +8137,9 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     In [=authentication ceremonies=], these extension processing steps instead use the variables |pkOptions| and |assertionCreationData|
     defined in [[#sctn-getAssertion]].
 
-    1. Let |extSign| denote the <code>{{AuthenticationExtensionsClientInputs/previewSign5}}</code> extension input.
-        This is either <code>|pkOptions|.{{PublicKeyCredentialCreationOptions/extensions}}.{{AuthenticationExtensionsClientInputs/previewSign5}}</code>
-        or <code>|pkOptions|.{{PublicKeyCredentialRequestOptions/extensions}}.{{AuthenticationExtensionsClientInputs/previewSign5}}</code>,
+    1. Let |extSign| denote the <code>{{AuthenticationExtensionsClientInputs/previewSign7}}</code> extension input.
+        This is either <code>|pkOptions|.{{PublicKeyCredentialCreationOptions/extensions}}.{{AuthenticationExtensionsClientInputs/previewSign7}}</code>
+        or <code>|pkOptions|.{{PublicKeyCredentialRequestOptions/extensions}}.{{AuthenticationExtensionsClientInputs/previewSign7}}</code>,
         depending on the type of |pkOptions|.
 
     1. If <code>|extSign|</code> [=map/is empty=],
@@ -8147,7 +8170,10 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
             - `flags`: The CDDL value `0b101` if |uvPolicy| is set to {{UserVerificationRequirement/required}},
                 otherwise the CDDL value `0b001`.
 
-            The CBOR map keys `alg` and `flags` are aliases of integer values,
+            - `prioritize-over-parent`: [TRUE] if <code>|extSign|.{{AuthenticationExtensionsSignInputs/generateKey}}.{{AuthenticationExtensionsSignGenerateKeyInputs/prioritizeOverParent}}</code>
+                is [TRUE], otherwise omit this entry.
+
+            The CBOR map keys `alg`, `flags` and `prioritize-over-parent` are aliases of integer values,
             defined below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
     1. If <code>|extSign|.{{AuthenticationExtensionsSignInputs/signByCredential}}</code> is present:
@@ -8192,7 +8218,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
             The CBOR map keys `kh`, `tbs` and `args` are aliases of integer values,
             defined below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
-    1. Set the `previewSign5` authenticator extension input to |authenticatorInput|.
+    1. Set the `previewSign7` authenticator extension input to |authenticatorInput|.
 
     1. Wait for the [=authenticatorMakeCredential=] or [=authenticatorGetAssertion=] operation to finish successfully.
 
@@ -8204,11 +8230,12 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
 
     1. Let |generatedKeyResult| be null.
     1. Let |signatureResult| be null.
-    1. Let |supportedAlgorithmsResult| be null.
+    1. Let |availableAlgorithmsResult| be null.
+    1. Let |unavailableAlgorithmsResult| be null.
 
-    1. If <code>|authData|.[=authData/extensions=]["previewSign5"][alg]</code> is present:
+    1. If <code>|authData|.[=authData/extensions=]["previewSign7"][alg]</code> is present:
 
-        1. Let |origAttObj| be <code>|unsignedExtOutputs|["previewSign5"][att-obj]</code> parsed as a CBOR map.
+        1. Let |origAttObj| be <code>|unsignedExtOutputs|["previewSign7"][att-obj]</code> parsed as a CBOR map.
         1. Let |signAuthData| be <code>|origAttObj|[2]</code> parsed as an [=authenticator data=] structure.
 
         1. Set |generatedKeyResult| to an {{AuthenticationExtensionsSignGeneratedKey}} value with the members:
@@ -8222,7 +8249,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
                 <code>|signAuthData|.[=authData/attestedCredentialData=].[=authData/attestedCredentialData/credentialPublicKey=]</code>.
 
             - {{AuthenticationExtensionsSignGeneratedKey/algorithm}}:
-                A copy of <code>|authData|.[=authData/extensions=]["previewSign5"][alg]</code>.
+                A copy of <code>|authData|.[=authData/extensions=]["previewSign7"][alg]</code>.
 
             - {{AuthenticationExtensionsSignGeneratedKey/attestationObject}}:
                 An {{ArrayBuffer}} constructed as follows:
@@ -8242,99 +8269,39 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         The CBOR map keys `alg` and `att-obj` are aliases of integer values,
         defined below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
-    1. If <code>|authData|.[=authData/extensions=]["previewSign5"][sig]</code> is present,
-        set |signatureResult| to <code>|authData|.[=authData/extensions=]["previewSign5"][sig]</code>
+    1. If <code>|authData|.[=authData/extensions=]["previewSign7"][sig]</code> is present,
+        set |signatureResult| to <code>|authData|.[=authData/extensions=]["previewSign7"][sig]</code>
         parsed as an {{ArrayBuffer}}.
         If this fails, set |signatureResult| to null.
 
         The CBOR map key `sig` is an alias of an integer value,
         defined below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
-    1. If <code>|authData|.[=authData/extensions=]["previewSign5"][support]</code> is present,
-        set |supportedAlgorithmsResult| to a [=list=] constructed as follows:
+    1. If <code>|authData|.[=authData/extensions=]["previewSign7"][support]</code> is present:
 
-        1. Let |supportList| be an alias of <code>|authData|.[=authData/extensions=]["previewSign5"][support]</code>.
+        1. Set |availableAlgorithmsResult| to <code>|authData|.[=authData/extensions=]["previewSign7"][support][0]</code>
+            [=list/sorted in ascending order=].
 
-        1. Let |parentAlgorithms| be <code>|supportList|[0]</code>
-            parsed as an array of integer values.
-
-        1. Let |childAlgorithms| be an alias of |parentAlgorithms|.
-
-        1. Let |supportListIdx| be an integer initialized to 1.
-
-        1. If <code>|supportList|[|supportListIdx|]</code> is present and is an array,
-            set |childAlgorithms| to <code>|supportList|[|supportListIdx|]</code> parsed as an array of integer values
-            and increment |supportListIdx| by 1.
-
-        1. Let |supportedAlgorithms| be an empty [=set=].
-
-        1. Let |supported| be [FALSE].
-
-        1. If <code>|supportList|[|supportListIdx|]</code> is present and set to a Boolean value:
-            1. Set |supported| to <code>|supportList|[|supportListIdx|]</code>.
-            1. Increment |supportListIdx| by 1.
-
-        1. If |supported| is [FALSE]:
-            1. [=list/For each=] |parentAlg| of |parentAlgorithms|:
-                1. [=list/For each=] |childAlg| of |childAlgorithms|:
-                    1. Add (|parentAlg|, |childAlg|) to |supportedAlgorithms|.
-
-        1. [=While=] <code>|supportList|[|supportListIdx|]</code> [=list/exists=]:
-
-            1. Let |parentStart| be <code>|supportList|[|supportListIdx|]</code>
-                parsed as a nonnegative integer.
-                Increment |supportListIdx| by 1.
-
-            1. Let |parentEnd| be an integer initialized to |parentStart| + 1.
-            1. If <code>|supportList|[|supportListIdx|]</code> is negative:
-                1. Set |parentEnd| to <code>|parentStart| - |supportList|[|supportListIdx|] + 1</code>.
-                    Increment |supportListIdx| by 1.
-
-            1. Let |childStart| be <code>|supportList|[|supportListIdx|]</code>
-                parsed as a nonnegative integer.
-                Increment |supportListIdx| by 1.
-
-            1. Let |childEnd| be an integer initialized to |childStart| + 1.
-            1. If <code>|supportList|[|supportListIdx|]</code> [=list/exists=] and is negative:
-                1. Set |childEnd| to <code>|childStart| - |supportList|[|supportListIdx|] + 1</code>.
-                    Increment |supportListIdx| by 1.
-
-            1. [=For each=] |parentIdx| of [=the range=] |parentStart| to |parentEnd|, exclusive:
-                1. [=For each=] |childIdx| of [=the range=] |childStart| to |childEnd|, exclusive:
-                    1. If |supported| is [FALSE],
-                        [=set/remove=] (|parentAlgorithms|[|parentIdx|], |childAlgorithms|[|childIdx|]) from |supportedAlgorithms|.
-                        Otherwise,
-                        [=set/append=] (|parentAlgorithms|[|parentIdx|], |childAlgorithms|[|childIdx|]) to |supportedAlgorithms|.
-
-        1. [=set/Sort=] |supportedAlgorithms| in ascending order, with |a| being less than |b|
-            if |a|'s first item is less than |b|'s first item
-            or if |a|'s first item equals |b|'s first item and |a|'s second item is less than |b|'s second item.
-
-        1. Set |supportedAlgorithmsResult| to an empty [=list=].
-
-        1. [=list/For each=] |algCombination| of |supportedAlgorithms|:
-            1. [=list/Append=] a new {{AuthenticationExtensionsSignSupportedAlgorithm}} value to |supportedAlgorithmsResult|
-                with the members:
-                - {{AuthenticationExtensionsSignSupportedAlgorithm/credential}}: The first item of |algCombination|.
-                - {{AuthenticationExtensionsSignSupportedAlgorithm/previewSign5}}: The second item of |algCombination|.
-
-        If any of these steps fail, set |supportedAlgorithmsResult| to null.
+        1. If <code>|authData|.[=authData/extensions=]["previewSign7"][support][1]</code> is present,
+            set |unavailableAlgorithmsResult| to <code>|authData|.[=authData/extensions=]["previewSign7"][support][1]</code>
+            [=list/sorted in ascending order=].
 
         The CBOR map key `support` is an alias of an integer value,
         defined below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
-    1. Set the {{AuthenticationExtensionsClientOutputs/previewSign5}} [=client extension output=]
-        (<code>|credentialCreationData|.[=credentialCreationData/clientExtensionResults=].{{AuthenticationExtensionsClientOutputs/previewSign5}}</code>
+    1. Set the {{AuthenticationExtensionsClientOutputs/previewSign7}} [=client extension output=]
+        (<code>|credentialCreationData|.[=credentialCreationData/clientExtensionResults=].{{AuthenticationExtensionsClientOutputs/previewSign7}}</code>
         in a [=registration ceremony=], or
-        <code>|assertionCreationData|.[=assertionCreationData/clientExtensionResults=].{{AuthenticationExtensionsClientOutputs/previewSign5}}</code>
+        <code>|assertionCreationData|.[=assertionCreationData/clientExtensionResults=].{{AuthenticationExtensionsClientOutputs/previewSign7}}</code>
         in an [=authentication ceremony=])
         to an {{AuthenticationExtensionsSignOutputs}} value with the members:
 
         - {{AuthenticationExtensionsSignOutputs/generatedKey}}: |generatedKeyResult| if not null, otherwise omit this member.
         - {{AuthenticationExtensionsSignOutputs/signature}}: |signatureResult| if not null, otherwise omit this member.
-        - {{AuthenticationExtensionsSignOutputs/supportedAlgorithms}}: |supportedAlgorithmsResult| if not null, otherwise omit this member.
+        - {{AuthenticationExtensionsSignOutputs/availableAlgorithms}}: |availableAlgorithmsResult| if not null, otherwise omit this member.
+        - {{AuthenticationExtensionsSignOutputs/unavailableAlgorithms}}: |unavailableAlgorithmsResult| if not null, otherwise omit this member.
         - {{AuthenticationExtensionsSignOutputs/errorCode}}:
-            <code>|authData|.[=authData/extensions=]["previewSign5"][err]</code> if present, otherwise omit this member.
+            <code>|authData|.[=authData/extensions=]["previewSign7"][err]</code> if present, otherwise omit this member.
 
             The CBOR map key `err` is an alias of an integer value,
             defined below in the CDDL for the [=authenticator extension output=].
@@ -8343,14 +8310,15 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
 : Client extension output
 :: <xmp class="idl">
     partial dictionary AuthenticationExtensionsClientOutputs {
-        AuthenticationExtensionsSignOutputs previewSign5;
+        AuthenticationExtensionsSignOutputs previewSign7;
     };
 
     dictionary AuthenticationExtensionsSignOutputs {
         AuthenticationExtensionsSignGeneratedKey generatedKey;
         ArrayBuffer                              signature;
         unsigned long                            errorCode;
-        sequence<AuthenticationExtensionsSignSupportedAlgorithm> supportedAlgorithms;
+        sequence<COSEAlgorithmIdentifier>        availableAlgorithms;
+        sequence<COSEAlgorithmIdentifier>        unavailableAlgorithms;
     };
     </xmp>
 
@@ -8385,21 +8353,24 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
             This communicates error conditions from the [=authenticator=] that only the [=[RP]=] can resolve,
             and appears only when the [=client extension input=] is otherwise well-formed.
 
-        :   <dfn>supportedAlgorithms</dfn>
-        ::  A sequence of pairs of {{COSEAlgorithmIdentifier}} values
-            indicating a combination of associated [=credential=] algorithm and `previewSign5` signing algorithm
-            supported by the [=authenticator=].
+        :   <dfn>availableAlgorithms</dfn>
+        ::  A sequence of {{COSEAlgorithmIdentifier}} values in ascending order
+            indicating `previewSign7` signing algorithms the [=authenticator=] supports with the associated [=credential=].
             MAY be present in both [=registration ceremony|registration=] and [=authentication ceremonies=].
-            Present only if the {{AuthenticationExtensionsSignInputs/support}} input was present and set to [TRUE],
-            but MAY be absent even if {{AuthenticationExtensionsSignInputs/support}} was [TRUE]
-            if {{AuthenticationExtensionsSignOutputs/generatedKey}} or {{AuthenticationExtensionsSignOutputs/signature}} is present.
+            Present only if the {{AuthenticationExtensionsSignInputs/support}} input was present and set to [TRUE]
+            or if {{AuthenticationExtensionsSignOutputs/errorCode}} is present
+            and set to `unsupported-algorithm` or `unsupported-algorithm-combination`,
+            but MAY be absent even in those cases at the authenticator's discretion.
 
-            When present, its value is a sequence of pairs indicating one combination of supported algorithms.
-            Any algorithm or combination not included is not supported.
+        :   <dfn>unavailableAlgorithms</dfn>
+        ::  A sequence of {{COSEAlgorithmIdentifier}} values in ascending order
+            indicating `previewSign7` signing algorithms the [=authenticator=] supports,
+            but not with the current associated [=credential=].
+            MAY be present in both [=registration ceremony|registration=] and [=authentication ceremonies=]
+            only if {{AuthenticationExtensionsSignOutputs/availableAlgorithms}} is present.
 
-            The sequence MUST be ordered in ascending numeric order of
-            {{AuthenticationExtensionsSignSupportedAlgorithm/credential}} first,
-            and ascending numeric order of {{AuthenticationExtensionsSignSupportedAlgorithm/previewSign5}} second.
+            The {{AuthenticationExtensionsSignGenerateKeyInputs/prioritizeOverParent}} input can be used
+            to create a new associated credential to support these signing algorithms.
     </div>
 
     <xmp class="idl">
@@ -8436,12 +8407,12 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         :   <dfn>algorithm</dfn>
         ::  The algorithm identifier chosen from the {{AuthenticationExtensionsSignGenerateKeyInputs/algorithms}} input.
             This MAY be different from the `alg (3)` attribute of {{AuthenticationExtensionsSignGeneratedKey/publicKey}},
-            for example if the chosen algorithm is a split algorithm [[!I-D.cose-2p-algs]]
+            for example if the chosen algorithm is a split algorithm [[!I-D.cose-split-algs]]
             in which case {{AuthenticationExtensionsSignGeneratedKey/algorithm}} SHOULD identify the split signing algorithm
             while the `alg (3)` attribute of {{AuthenticationExtensionsSignGeneratedKey/publicKey}}
             SHOULD identify the corresponding verification procedure.
 
-            The [=[RP]=] MAY use this when constructing a COSE_Sign_Args structure [[!I-D.cose-2p-algs]]
+            The [=[RP]=] MAY use this when constructing a COSE_Sign_Args structure [[!I-D.cose-split-algs]]
             as the {{AuthenticationExtensionsSignSignInputs/additionalArgs}} argument to subsequent signing operations.
 
             This member is intended for use by [=[RPS]=] that do not request [=attestation=].
@@ -8450,25 +8421,9 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         :   <dfn>attestationObject</dfn>
         ::  An [=attestation object=] for the generated signing public key.
             This has the same structure as the top-level [=attestation object=],
-            except the `previewSign5` [=authenticator extension output=] contains a `flags` member
+            except the `previewSign7` [=authenticator extension output=] contains a `flags` member
             indicating the [=user verification=] policy for the signing key
             instead of the `alg` and `sig` members.
-    </div>
-
-   <xmp class="idl">
-    dictionary AuthenticationExtensionsSignSupportedAlgorithm {
-        required COSEAlgorithmIdentifier credential;
-        required COSEAlgorithmIdentifier previewSign5;
-    };
-    </xmp>
-
-    <div dfn-type="dict-member" dfn-for="AuthenticationExtensionsSignSupportedAlgorithm">
-        :   <dfn>credential</dfn>
-        ::  A supported algorithm for the associated [=credential=].
-
-        :   <dfn>previewSign5</dfn>
-        ::  A supported `previewSign5` extension signing algorithm supported
-            when the associated [=credential=]'s algorithm is {{AuthenticationExtensionsSignSupportedAlgorithm/credential}}.
     </div>
 
 
@@ -8483,6 +8438,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     tbs = 6
     args = 7
     support = 8
+    prioritize-over-parent = 9
 
     generateKeyInputs = (
       alg        => [ + COSEAlgorithmIdentifier ],
@@ -8490,6 +8446,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
                       require-up:    0b001,
                       require-uv:    0b100,
                       require-up-uv: 0b101) .default 0b001,
+      ? prioritize-over-parent => bool .default false,
     )
     signInputs = (
       kh         => bstr,
@@ -8498,7 +8455,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     )
 
     $$extensionInput //= (
-      previewSign5: {
+      previewSign7: {
         ; Registration or authentication input
         support => true,
         //
@@ -8513,7 +8470,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     )
     ```
 
-    The CDDL type `COSE_Sign_Args` is defined in [[!I-D.cose-2p-algs]].
+    The CDDL type `COSE_Sign_Args` is defined in [[!I-D.cose-split-algs]].
 
     :   alg
     ::  A list of acceptable signature algorithms, ordered from most preferred to least preferred.
@@ -8537,13 +8494,19 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
 
         This setting is recorded in the [=attestation object=] for the signing key pair.
 
+    :   prioritize-over-parent
+    ::  If set to [TRUE] in [=authenticatorMakeCredential=],
+        then `alg` takes precedence over |credTypesAndPubKeyAlgs|.
+        MAY be present in [=registration ceremonies=] and [=authentication ceremonies=],
+        only if `alg` is present.
+
     :   kh
     ::  The [=signing key handle=] to use for generating the signature.
         MUST NOT be present during [=registration ceremonies=].
         MAY be present during [=authentication ceremonies=] only if `tbs` is present and `alg` is absent.
 
         A suitable value for this MAY be retrieved from
-        <code>|unsignedExtOutputs|["previewSign5"][att-obj][2].[=authData/attestedCredentialData=].[=authData/attestedCredentialData/credentialId=]</code>,
+        <code>|unsignedExtOutputs|["previewSign7"][att-obj][2].[=authData/attestedCredentialData=].[=authData/attestedCredentialData/credentialId=]</code>,
         given the [=unsigned extension outputs=] from a previous [=registration ceremony|registration=]
         or [=authentication ceremony=] as |unsignedExtOutputs|.
 
@@ -8556,7 +8519,7 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     ::  Additional arguments to the signing algorithm, if needed by the signing algorithm.
         MUST NOT be present during [=registration ceremonies=].
         MAY be present during [=authentication ceremonies=] only if `kh` and `tbs` are present and `alg` is absent.
-        If present, this MUST contain a CBOR map encoding a COSE_Sign_Args object [[!I-D.cose-2p-algs]].
+        If present, this MUST contain a CBOR map encoding a COSE_Sign_Args object [[!I-D.cose-split-algs]].
 
     :   support
     ::  The Boolean value [TRUE] to request information about what algorithms the authenticator supports,
@@ -8574,12 +8537,13 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
 : Authenticator extension processing
 :: These processing steps use the |hash| and |extensions| parameters
     of the [=authenticatorMakeCredential=] or [=authenticatorGetAssertion=] operation,
-    and the |attestationFormat| and |enterpriseAttestationPossible| variables in the [=authenticatorMakeCredential=] operation.
+    and the |attestationFormat|, |enterpriseAttestationPossible| and |credTypesAndPubKeyAlgs| variables
+    in the [=authenticatorMakeCredential=] operation.
 
     Extension outputs for error conditions are denoted as CDDL using key and value aliases
     defined below in the CDDL for the [=authenticator extension output=].
 
-    1. Let |extInput| denote <code>|extensions|["previewSign5"]</code>.
+    1. Let |extInput| denote <code>|extensions|["previewSign7"]</code>.
 
     1. Let |authData| denote the [=authenticator data=] that will be returned
         from the [=authenticatorMakeCredential=] or [=authenticatorGetAssertion=] operation.
@@ -8591,7 +8555,8 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         For example this includes, but is not limited to, the following failure cases:
 
         - <code>|extInput|</code> [=map/is empty=].
-        - <code>|extInput|[flags]</code> is present and <code>|extInput|[alg]</code> is not present.
+        - <code>|extInput|[flags]</code> or <code>|extInput|[prioritize-over-parent]</code> is present
+            and <code>|extInput|[alg]</code> is not present.
         - <code>|extInput|[flags]</code> is present and not equal to one of the values
             `unattended` (`0b000`), `require-up` (`0b001`), `require-uv` (`0b100`) or `require-up-uv` (`0b101`).
         - At least one of <code>|extInput|[kh]</code>, <code>|extInput|[tbs]</code> or <code>|extInput|[args]</code> is present
@@ -8609,12 +8574,13 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         Implementations in [[FIDO-CTAP]] return the error code `CTAP2_ERR_INVALID_OPTION`.
 
     1. Let |extOutput| be an empty CBOR map.
+    1. Let |unsignedExtOutput| be an empty CBOR map.
 
     1. If <code>|extInput|[alg]</code> is present:
 
         1. If the current authenticator operation is [=authenticatorGetAssertion=]
             and the [=authenticator=] does not support key generation during assertion generation operations,
-            set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
+            set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
             to `{ err => unsupported-assertion-operation }` and abort these extension processing steps.
 
         1. Let |auxIkm| denote some, possibly empty, random entropy
@@ -8630,25 +8596,45 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
                 set |chosenAlg| to |candidateAlg| and [=/break=].
 
             1. If the [=authenticator=] can support |candidateAlg| for signing operations,
-                but not in combination with the algorithm of the associated [=public key credential=],
-                set |unsupportedCombination| to [TRUE].
+                but not in combination with the algorithm of the associated [=public key credential=]:
+
+                1. If the current authenticator operation is [=authenticatorMakeCredential=]
+                    and <code>|extInput|[prioritize-over-parent]</code> is present and set to [TRUE],
+                    then [=list/for each=] |candidateParentTypeAndAlg| in |credTypesAndPubKeyAlgs|:
+
+                    1. If the authenticator supports |candidateAlg| for signing operations
+                        in combination with the public key credential algorithm of |candidateParentTypeAndAlg|
+                        as the algorithm of the associated credential,
+                        set |credTypesAndPubKeyAlgs| to «|candidateParentTypeAndAlg|»
+                        and restart the [=authenticatorMakeCredential=] operation from
+                        generating the credential key pair.
+
+                        Authenticators SHOULD implement this as pre-processing the `previewSign7` extension input
+                        and choosing both the associated credential algorithm and the signing key algorithm
+                        before generating the credential key pair, rather than literally restarting the operation.
+
+                1. Set |unsupportedCombination| to [TRUE].
 
         1. If |chosenAlg| is null:
 
-            1. Let `support-value` be an array describing what algorithms and algorithm combinations the authenticator supports
+            1. Let `support-value` be an array describing what algorithms the authenticator supports
                 in the format described in the authenticator extension output section.
 
             1. If |unsupportedCombination| is [TRUE],
-                set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
-                to `{ err => unsupported-algorithm-combination, support => support-value }` and abort these extension processing steps.
+                then set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
+                to `{ err => unsupported-algorithm-combination }`,
+                set the [=unsigned extension output=] `"previewSign7"`
+                to `{ support => support-value }` and abort these extension processing steps.
 
-                The authenticator MAY omit the `support` member if including it
+                The authenticator MAY omit the [=unsigned extension output=] if including it
                 would overflow the authenticator's computational resources or protocol message size limits.
 
-            1. Set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
-                to `{ err => unsupported-algorithm, support => support-value }` and abort these extension processing steps.
+            1. Set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
+                to `{ err => unsupported-algorithm }`,
+                set the [=unsigned extension output=] `"previewSign7"`
+                to `{ support => support-value }` and abort these extension processing steps.
 
-                The authenticator MAY omit the `support` member if including it
+                The authenticator MAY omit the [=unsigned extension output=] if including it
                 would overflow the authenticator's computational resources or protocol message size limits.
 
         1. Let |signFlags| be the value of <code>|extInput|[flags]</code>, or `0b001` if absent.
@@ -8702,10 +8688,10 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
                     - [=authData/attestedCredentialData/credentialPublicKey=]: |P| encoded as a COSE_Key map.
 
                 - [=authData/extensions=]: A CBOR map with the entries:
-                    - `"previewSign5"`: A CBOR map with the entries:
+                    - `"previewSign7"`: A CBOR map with the entries:
                         - `flags`: |signFlags| encoded as a CBOR unsigned integer.
 
-                    Note: The `"previewSign5"` key here is a CDDL text string literal,
+                    Note: The `"previewSign7"` key here is a CDDL text string literal,
                     but `flags` is an alias of an integer value.
 
             - |hash|: |hash|.
@@ -8715,13 +8701,13 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
             - `2`: <code>|attObjStr|["authData"]</code>
             - `3`: <code>|attObjStr|["attStmt"]</code>
 
-        1. Set the [=unsigned extension output=] `"previewSign5"` to a new CBOR map with the entries:
+        1. Add the following entries to |unsignedExtOutput|:
             - `att-obj`: a CBOR byte array containing the CBOR serialization of |attObjInt|.
 
                 The authenticator MAY encode the attestation object directly into this byte array,
                 skipping |attObjStr| and |attObjInt| as intermediate representations.
 
-        The CBOR map keys `err`, `support`, `alg`, `flags` and `att-obj` are aliases of integer values,
+        The CBOR map keys `err`, `support`, `alg`, `flags`, `prioritize-over-parent` and `att-obj` are aliases of integer values,
         defined above and below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
     1. If <code>|extInput|[kh]</code> or <code>|extInput|[tbs]</code> is present:
@@ -8729,30 +8715,30 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         1. Decode the authenticator-specific encoding of <code>|extInput|[kh]</code> to extract the encoded |chosenAlg|, |signFlags| and |auxIkm|.
             This procedure SHOULD verify integrity to ensure that <code>|extInput|[kh]</code> was generated by this authenticator.
             If decoding or integrity check fails,
-            set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
+            set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
             to `{ err => invalid-key-handle }` and abort these extension processing steps.
 
             An example implementation of this decoding is given in [[#sctn-sign-extension-example-key-handle-encoding]].
 
         1. If <code>|extInput|[args]</code> is present,
-            let |args| be <code>|extInput|[args]</code> decoded as a COSE_Sign_Args structure [[!I-D.cose-2p-algs]].
+            let |args| be <code>|extInput|[args]</code> decoded as a COSE_Sign_Args structure [[!I-D.cose-split-algs]].
             Otherwise let |args| be null.
 
             If decoding fails,
-            set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
+            set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
             to `{ err => cose-sign-args-invalid }` and abort these extension processing steps.
 
         1. If |args| is not null and <code>|args|[alg]</code> is not present or does not equal |chosenAlg|,
-            set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
+            set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
             to `{ err => cose-sign-args-alg-mismatch }` and abort these extension processing steps.
 
         1. If the signing algorithm identified by |chosenAlg| requires additional arguments
             and |args| is null or does not include all required additional arguments,
-            set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
+            set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
             to `{ err => cose-sign-args-missing-param }` and abort these extension processing steps.
 
         1. If |args| contains unknown parameters or parameters not applicable to the algorithm identified by |chosenAlg|,
-            set <code>|authData|.[=authData/extensions=]["previewSign5"]</code>
+            set <code>|authData|.[=authData/extensions=]["previewSign7"]</code>
             to `{ err => cose-sign-args-unknown-param }` and abort these extension processing steps.
 
         1. If the [=authData/flags/UP=] bit is set in |signFlags| but not in <code>|authData|.[=authData/flags=]</code>,
@@ -8783,9 +8769,9 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         defined above and below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
     1. If <code>|extInput|[support]</code> is present and set to [TRUE],
-        add the following entries to |extOutput|:
+        add the following entries to |unsignedExtOutput|:
 
-        - `support`: An array describing what algorithms and algorithm combinations the authenticator supports
+        - `support`: An array describing what algorithms the authenticator supports
             in the format described in the authenticator extension output section.
 
             The authenticator MAY omit this member if including it
@@ -8794,7 +8780,10 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
         The CBOR map key `support` is an alias of an integer value,
         defined above and below in the CDDL for the [=authenticator extension input=] and [=authenticator extension output=].
 
-    1. Set <code>|authData|.[=authData/extensions=]["previewSign5"]</code> to |extOutput|.
+    1. Set <code>|authData|.[=authData/extensions=]["previewSign7"]</code> to |extOutput|.
+
+    1. If |unsignedExtOutput| is not empty,
+        set the [=unsigned extension output=] `"previewSign7"` to |unsignedExtOutput|.
 
 
 : Authenticator extension output
@@ -8805,11 +8794,10 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     alg = 3
     flags = 4
     sig = 6
-    support = 8
     err = -1
 
     $$extensionOutput //= (
-      previewSign5: {
+      previewSign7: {
         (
           ; Registration output
           alg   => COSEAlgorithmIdentifier,  ; Algorithm chosen from alg input
@@ -8820,9 +8808,6 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
           ; Error output
           err   => previewSignError,         ; Signature or key generation error
         )
-        ? support => previewSignSupport,     ; Supported algorithms and combinations
-        //
-        support => previewSignSupport,       ; Supported algorithms and combinations
       }
 
       / {
@@ -8844,34 +8829,6 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
       cose-sign-args-missing-param: 7,
       cose-sign-args-unknown-param: 8,
     )
-
-    previewSignSupport = [
-      // Supported top-level credential algorithms, ordered from most to least preferred
-      parent-algorithms: [+ COSEAlgorithmIdentifier ],
-      // Supported previewSign5 algorithms, ordered from most to least preferred,
-      // or absent if equal to parent-algorithms
-      ? algorithms: [+ COSEAlgorithmIdentifier ],
-
-      // Optional sparse matrix of supported combinations
-      // of parent credential algorithm and previewSign key algorithm.
-      // If absent, then ALL combinations are supported.
-      ? (
-        // If true, then subsequent items define combinations that are supported and every other combination is NOT supported.
-        // If false, then subsequent items define combinations that are NOT supported and every other combination IS supported.
-        supported: bool,
-
-        // Sparse matrix of supported or unsupported (as indicated by `supported`) algorithm combinations
-        + (
-            ; Index range of parent-algorithms
-            parent-start: uint,
-            ? parent-len: nint,
-            ; Index range of algorithms that are or are not supported
-            ; in combination with any parent credential algorithm in the preceding parent range
-            child-start: uint,
-            ? child-len: nint,
-        ),
-      ),
-    ]
     ```
 
     :   alg
@@ -8883,62 +8840,6 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     ::  A signature over the extension input `tbs`, if present, by the signing private key.
         MUST NOT be present in [=registration ceremonies=].
         MAY be present in [=authentication ceremonies=] unless `alg` or `err` is present.
-
-    :   support
-    ::  A definition of supported algorithms and combinations of parent credential algorithm and `previewSign5` key algorithm.
-        Present only if the `support` input was present and set to [TRUE],
-        but MAY be absent even if `support` was [TRUE] if `alg` or `sig` is present.
-
-        Its value is an array containing at least two items.
-
-        The first item, labeled `parent-algorithms` in the CDDL,
-        is an array of COSE algorithm identifiers supported as top-level [=credential=] algorithms
-        in the authenticator's order of preference.
-        Note that unlike {{PublicKeyCredentialCreationOptions/pubKeyCredParams}}
-        and the [[FIDO-CTAP]] `authentiatorGetInfo` member `algorithms` (0x0A),
-        `parent-algorithms` contains only the {{COSEAlgorithmIdentifier}} value,
-        not {{PublicKeyCredentialParameters}} objects.
-
-        The second item, labeled `algorithms` in the CDDL,
-        is either an array of COSE algorithm identifiers supported as `alg` inputs,
-        in the authenticator's order of preference,
-        or absent if `algorithms` equals `parent-algorithms`.
-
-        The third and subsequent items, if present,
-        define combinations of parent credential algorithm and `previewSign5` algorithm that are or are not supported.
-        The third item is labeled `supported` in the CDDL.
-        If absent, then ALL combinations are supported.
-        If [TRUE], then subsequent items describe combinations that are supported and every other combination is NOT supported.
-        If [FALSE], then subsequent items describe combinations that are NOT supported and every other combination is supported.
-
-        Subsequent items cycle between labels `parent-start`, optional `parent-len`, `child-start` and optional `child-len`.
-        Each `parent-start` item is the start index of a sub-range of `parent-algorithms`.
-        If immediately followed by a `parent-len` item, then the length of the range is `-(parent-len) + 1`.
-        If immediately followed by a `child-start` item, then the length of the range is 1.
-        The `child-start` item immediately following a `parent-start` or `parent-len`
-        is the start index of a sub-range of `algorithms`.
-        If immediately followed by a `child-len` item, then the length of the range is `-(child-len) + 1`.
-        If immediately followed by a `parent-start` item or the end of the array, then the length of the range is 1.
-        Given these two ranges of parent and child indices,
-        each combination of parent and child index identifies one combination of parent and `previewSign5` algorithm
-        that is supported if `supported` is [TRUE] or not supported if `supported` is [FALSE].
-        In other words, the two ranges define a "rectangle" in the table of combinations.
-        Further items define additional pairs of index ranges.
-
-        For example, the following CDDL describes a `previewSign5` extension output
-        indicating that the authenticator supports the same set of `previewSign5` algorithms as parent credential algorithms:
-        ES256, Ed25519, ES384, ML-DSA-44, ML-DSA-65 and ML-DSA-87 in that order of preference.
-        It supports all combinations except those where both the parent credential and the `previewSign5` key
-        are ML-DSA keys larger than ML-DSA-44:
-        ```
-        { 8: [
-          [-7, -8, -35, -48, -49, -50],  ; Supported parent credential algorithms
-                         ; previewSign5 algorithms are the same as parent algorithms
-          false,         ; Subsequent items denote unsupported combinations
-          3, 4, -1,      ; ML-DSA-44 parent disallows ML-DSA-65 or ML-DSA-87 child
-          4, -1, 3, -2,  ; ML-DSA-65 or ML-DSA-87 parent disallows any ML-DSA child
-        ] }
-        ```
 
     :   err
     ::  An error code. Present if and only if extension processing failed in some way.
@@ -8961,24 +8862,87 @@ but not support an ML-DSA-87 signing key pair associated with an ML-DSA-87 crede
     ```
     ; The symbolic names on the left are represented in CBOR by the integers on the right
     att-obj = 7
+    support = 8
 
     $$unsignedExtensionOutput //= (
-      previewSign5: {
+      previewSign7: {
         ; Registration (key generation) outputs
         att-obj => bstr .cbor {  ; Attestation object for signing key pair
           1: tstr,                           ; fmt
           2: bytes,                          ; authData
           3: { * tstr => any } / [ * any ],  ; attStmt
         },
+        ? support => previewSignSupport,     ; Supported algorithms
+
+        //
+        ; Registration or authentication outputs
+        support => previewSignSupport,       ; Supported algorithms
       },
     )
+
+    previewSignSupport = [
+      // previewSign7 algorithms supported with the associated top-level credential, in unspecified order.
+      available: [+ COSEAlgorithmIdentifier ],
+
+      // previewSign7 algorithms that could be supported only with a different associated top-level credential algorithm,
+      // in unspecified order, or omitted if empty. SHOULD be disjoint from the preceding item.
+      ? unavailable: [+ COSEAlgorithmIdentifier ],
+    ]
     ```
     :   att-obj
     ::  An [=attestation object=] for the signing key pair,
         except using the CBOR keys `0x01`, `0x02` and `0x03` of a [[FIDO-CTAP]] [=authenticatorMakeCredential response structure=]
         instead of the string keys defined in [[#sctn-generating-an-attestation-object]].
+        Present if and only if the `alg` output is present in the [=authenticator extension output=].
 
-    Note that [=unsigned extension output=] is present if and only if the `alg` output is present.
+    :   support
+    ::  A definition of supported `previewSign7` key algorithms.
+        Present only if the `support` input was present and set to [TRUE]
+        or if the `err` output is present and set to `unsupported-algorithm` or `unsupported-algorithm-combination`,
+        but MAY be absent even in those cases at the authenticator's discretion.
+
+        Its value is an array containing at least one item.
+
+        The first item, labeled `available` in the CDDL,
+        is an array of COSE algorithm identifiers supported as `alg` inputs with the current associated [=credential=],
+        in unspecified order.
+        Note that unlike {{PublicKeyCredentialCreationOptions/pubKeyCredParams}}
+        and the [[FIDO-CTAP]] `authentiatorGetInfo` member `algorithms` (0x0A),
+        `algorithms` contains only the {{COSEAlgorithmIdentifier}} value,
+        not {{PublicKeyCredentialParameters}} objects.
+
+        The second item, labeled `unavailable` in the CDDL,
+        is either an array of COSE algorithm identifiers supported as `alg` inputs
+        but not with the current associated [=credential=],
+        in unspecified order,
+        or absent if it would be empty.
+
+        See also the `prioritize-over-parent` input.
+
+        For example, the following CDDL describes a `previewSign7` extension output
+        indicating that the extension supports
+        ES256, Ed25519, ES384, ML-DSA-44 and ML-DSA-87,
+        and all are supported with the current associated credential.
+        ```
+        { 8: [
+          [-7, -8, -35, -48, -50],  ; Algorithms supported with current associated credential
+          ; Second item omitted; current associated credential supports all algorithms
+        ] }
+        ```
+
+        For example, the following CDDL describes a `previewSign7` extension output
+        indicating that the `previewSign7` extension supports
+        ES256, Ed25519, ES384, ML-DSA-44 and ML-DSA-87,
+        but the current associated credential does not support ML-DSA-87.
+        ```
+        { 8: [
+          [-7, -8, -35, -48],       ; Algorithms supported with current associated credential
+          [-50],                    ; ML-DSA-87 would be supported with some different associated credential
+        ] }
+        ```
+
+    Note that [=unsigned extension output=] is not present if it would be empty,
+    and MUST be present if the `alg` output is present in the [=authenticator extension output=].
 
     Note: The `att-obj` entry is defined as a byte string containing CBOR-encoded data
     instead of a direct CBOR map because the [=CTAP2 canonical CBOR encoding form=] allows at most 4 levels of nested CBOR structures.
@@ -9006,7 +8970,7 @@ with the following {{DOMException}} error names for the following reasons:
         <tr>
             <td>{{NotSupportedError}}</td>
             <td>
-                - The {{AuthenticationExtensionsClientInputs/previewSign5}} extension input was empty.
+                - The {{AuthenticationExtensionsClientInputs/previewSign7}} extension input was empty.
                 - {{AuthenticationExtensionsSignInputs/generateKey}} and {{AuthenticationExtensionsSignInputs/signByCredential}}
                     client inputs were both present.
                 - {{AuthenticationExtensionsSignInputs/signByCredential}} was present in a [=registration ceremony=].
@@ -9022,7 +8986,7 @@ with the following {{DOMException}} error names for the following reasons:
         </tr>
     </table>
     <figcaption>
-        {{DOMException}} error names and reasons for the `previewSign5` extension.
+        {{DOMException}} error names and reasons for the `previewSign7` extension.
     </figcaption>
 </figure>
 
@@ -9046,7 +9010,7 @@ To encode |chosenAlg|, |signFlags| and |auxIkm|, producing the output |kh|, perf
 1. Let |khMac| be the output of HMAC-SHA-256 [[RFC2104]] with the inputs:
 
     - Secret key `K`: |macKey|
-    - Input `text`: <code>|khParams| || UTF8Encode("previewSign5") || |authData|.[=authData/rpIdHash=]</code>.
+    - Input `text`: <code>|khParams| || UTF8Encode("previewSign7") || |authData|.[=authData/rpIdHash=]</code>.
 
 1. Let |kh| be <code>|khMac| || |khParams|</code>.
 
@@ -9059,7 +9023,7 @@ To decode |kh|, producing the output |chosenAlg|, |signFlags| and |auxIkm|, perf
 1. Verify that |mac| equals the output of HMAC-SHA-256 [[RFC2104]] with the inputs:
 
     - Secret key `K`: |macKey|
-    - Input `text`: <code>|khParams| || UTF8Encode("previewSign5") || |authData|.[=authData/rpIdHash=]</code>.
+    - Input `text`: <code>|khParams| || UTF8Encode("previewSign7") || |authData|.[=authData/rpIdHash=]</code>.
 
     If not, this |kh| was generated by a different authenticator and decoding has failed.
     Return an error as defined in the extension processing steps.
@@ -9077,6 +9041,20 @@ To decode |kh|, producing the output |chosenAlg|, |signFlags| and |auxIkm|, perf
 #### Revision History #### {#sctn-sign-extension-history}
 
 [INFORMATIVE]
+
+- Version 7
+    - Published: TBD, current snapshot 2026-12-09T00:56
+    - Changed extension identifier to `previewSign7`.
+    - Added client input `generateKey.prioritizeOverParent` and authenticator input `prioritize-over-parent`.
+    - Simplified `support` output:
+        - Client output `supportedAlgorithms` output replaced with `availableAlgorithms` and `unavailableAlgorithms` outputs.
+            Client processing simplified to simply passing through arrays from authenticator output.
+        - Authenticator output `previewSignSupport` remodeled to an array containing 1 or 2 arrays of `COSEAlgorithmIdentifier` values:
+            algorithms supported with the parent credential and algorithms supported but not with the current parent credential.
+    - Fixed descriptions of `support` and `supportedAlgorithms` outputs neglecting to mention
+        the output may also be present when `errorCode`/`err` is present.
+    - Rename reference `[[I-D.cose-2p-algs]]` to `[[I-D.cose-split-algs]]` and update from individual-draft to WG draft.
+    - Added section "The `previewSign7` extension" to privacy considerations.
 
 - Version 6
     - Published: 2026-11-27
@@ -9179,7 +9157,7 @@ To decode |kh|, producing the output |chosenAlg|, |signFlags| and |auxIkm|, perf
     - Changed error code when `allowList` is empty
     - Moved `att-obj` from authenticator data to unsigned extension outputs and client extension outputs
     - Changed `key-refs: [+ bstr]` authenticator input to single `key-ref: bstr`
-    - Reference [[I-D.cose-2p-algs]] instead of ARKG for definition of COSE_Key_Ref
+    - Reference `[[I-D.cose-2p-algs]]` instead of ARKG for definition of COSE_Key_Ref
     - Deleted `generatedKey.keyHandle` client extension output
     - Added `alg` authenticator output and `generatedKey.algorithm` client output
     - Renamed `phData` input to `tbs`
@@ -10592,6 +10570,34 @@ and a [=top-level origin=] of `https://example.com`,
 a [=WebAuthn client=] and/or [=client platform=] could show the user:
 "Sign in with your passkey to examplepay.com? Example.com will know you are signing in to examplepay.com."
  
+
+### The `previewSign7` extension ### {#sctn-previewSign7-ext-privacy}
+
+[[#sctn-sign-extension]] defines the feature detection outputs
+{{AuthenticationExtensionsSignOutputs/availableAlgorithms}} and {{AuthenticationExtensionsSignOutputs/unavailableAlgorithms}},
+which could be used by a malicious [=authenticator=] to smuggle covert information to a colluding [=[RP]=].
+The corresponding authenticator output is returned to the [=client=] as an [=unsigned extension output=],
+which enables the client to enforce a canonical ordering to reduce fingerprinting exposure
+and to censor these outputs if the client suspects malicious use of them.
+
+The extension's other outputs
+{{AuthenticationExtensionsSignOutputs/generatedKey}} and {{AuthenticationExtensionsSignOutputs/signature}}
+could also be used to smuggle covert information,
+but this cannot be prevented without disrupting the function of the extension.
+A [=[RP]=] can access these outputs only after completing a [=registration ceremony|registration=] or [=authentication ceremony=],
+including any user authorization gesture required for that ceremony.
+
+A colluding [=[RP]=] and [=authenticator=] could use the extension's
+{{AuthenticationExtensionsSignInputs/generateKey}} and {{AuthenticationExtensionsSignInputs/signByCredential}} inputs
+to transmit special values that influence the authenticator's operations,
+for example to return de-anonymization or user tracking handles.
+This cannot be prevented without disrupting the function of the extension,
+especially since the {{AuthenticationExtensionsSignSignInputs/tbs}} input by design carries arbitrary binary data.
+This capability is already present in the top-level {{PublicKeyCredentialCreationOptions/challenge}} input.
+
+Signing keys created by the extension inherit the [=scope=] and origin restrictions of their associated [=credential=].
+
+
 ## Privacy considerations for [=[RPS]=] ## {#sctn-privacy-considerations-rp}
 
 ### User Handle Contents ### {#sctn-user-handle-privacy}
@@ -11890,12 +11896,12 @@ The following changes were made to improve clarity, readability, navigability an
     "date": "ongoing"
   },
 
-  "I-D.cose-2p-algs": {
+  "I-D.cose-split-algs": {
     "authors": ["Emil Lundberg", "Michael B. Jones"],
-    "title": "COSE Algorithms for Two-Party Signing",
-    "href": "https://datatracker.ietf.org/doc/draft-lundberg-cose-two-party-signing-algs/01/",
-    "status": "IETF Internet-Draft",
-    "date": "3 March, 2025"
+    "title": "Split Signing Algorithms for COSE",
+    "href": "https://datatracker.ietf.org/doc/draft-ietf-cose-split-signing-algs/02/",
+    "status": "IETF WG Document",
+    "date": "2 November, 2026"
   }
 
 }
