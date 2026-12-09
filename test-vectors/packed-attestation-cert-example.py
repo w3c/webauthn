@@ -1,19 +1,31 @@
+from cryptography import x509
+from cryptography.hazmat.primitives import serialization
+
+from webauthn_test_vectors_util import gen_ca_cert, gen_att_cert, gen_rand_idx
+
+
+class FidoAaguidExtension(x509.CustomExtensionType[bytes]):
+    oid = x509.ObjectIdentifier("1.3.6.1.4.1.45724.1.1.4")
+
+
+class FidoFirmwareVersionExtension(x509.CustomExtensionType[int]):
+    oid = x509.ObjectIdentifier("1.3.6.1.4.1.45724.1.1.5")
+
+
 def main():
+    att_ca_cert, att_ca_key = gen_ca_cert()
+    gen_rand = gen_rand_idx('webauthn#sctn-packed-attestation-cert-requirements')
+    def modify_cert_builder(cert_builder):
+        return (cert_builder
+            .add_extension(FidoAaguidExtension(bytes.fromhex('cd8c395c26edeede653b00797d03ca3c')), critical=False)
+            .add_extension(FidoFirmwareVersionExtension(42), critical=False)
+        )
+    att_cert, att_key = gen_att_cert(att_ca_cert, att_ca_key, gen_rand, modify_cert_builder)
+    att_cert_pem = att_cert.public_bytes(serialization.Encoding.PEM).decode('utf-8')
+
     print("<!-- GENERATED CONTENT: Use test-vectors/packed-attestation-cert-example.py -->")
-    print('''~~~ pem
------BEGIN CERTIFICATE-----
-MIIBzTCCAXOgAwIBAgIUYHS3FJEL/JTfFqafuAHvlAS+hDYwCgYIKoZIzj0EAwIw
-QTELMAkGA1UEBhMCVVMxFDASBgNVBAoMC1dlYkF1dGhuIFdHMRwwGgYDVQQDDBNF
-eGFtcGxlIEF0dGVzdGF0aW9uMCAXDTI0MDEwMzE3NDUyMVoYDzIwNTAwMTA2MTc0
-NTIxWjBBMQswCQYDVQQGEwJVUzEUMBIGA1UECgwLV2ViQXV0aG4gV0cxHDAaBgNV
-BAMME0V4YW1wbGUgQXR0ZXN0YXRpb24wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC
-AATDQN9uaFFH4BKBjthHTM1drpb7gIuPod67qyF6UdL4qah6XUp6tE7Prl+DfQ7P
-YH9yMOOcci3nr+Q/jOBaWVERo0cwRTAhBgsrBgEEAYLlHAEBBAQSBBDNjDlcJu3u
-3mU7AHl9A8o8MBIGCysGAQQBguUcAQEFBAMCASowDAYDVR0TAQH/BAIwADAKBggq
-hkjOPQQDAgNIADBFAiA3k3aAUVtLhDHLXOgY2kRnK2hrbRgf2EKdTDLJ1Ds/RAIh
-AOmIblhI3ALCHOaO0IO7YlMpw/lSTvFYv3qwO3m7H8Dc
------END CERTIFICATE-----
-~~~''')
+    print(f'''~~~ pem
+{att_cert_pem}~~~''')
     print("<!-- END GENERATED CONTENT: Use test-vectors/packed-attestation-cert-example.py -->")
 
 

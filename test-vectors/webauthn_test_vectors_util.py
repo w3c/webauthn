@@ -120,7 +120,7 @@ def gen_ca_cert():
     return root_cert, root_key
 
 
-def gen_att_cert(ca_cert, ca_key, rand_generator):
+def gen_att_cert(ca_cert, ca_key, rand_generator, modify_builder=None):
     att_cert_key = ec.derive_private_key(int.from_bytes(next_prand(rand_generator, "attestation_private_key", 32), 'big'), ec.SECP256R1())
     subject = x509.Name([
         x509.NameAttribute(NameOID.COMMON_NAME, "WebAuthn test vectors"),
@@ -129,7 +129,7 @@ def gen_att_cert(ca_cert, ca_key, rand_generator):
         x509.NameAttribute(NameOID.COUNTRY_NAME, "AA"),  # AA: User-assigned ISO 3166 country code
     ])
 
-    att_cert = to_deterministic_cert(
+    att_cert_builder = (
         x509.CertificateBuilder().subject_name(subject)
         .issuer_name(ca_cert.subject)
         .public_key(att_cert_key.public_key())
@@ -161,9 +161,12 @@ def gen_att_cert(ca_cert, ca_key, rand_generator):
             ),
             critical=False,
         )
-        .sign(ca_key, hashes.SHA256()),
-        ca_key
     )
+
+    if modify_builder is not None:
+        att_cert_builder = modify_builder(att_cert_builder)
+
+    att_cert = to_deterministic_cert(att_cert_builder.sign(ca_key, hashes.SHA256()), ca_key)
 
     return att_cert, att_cert_key
 
