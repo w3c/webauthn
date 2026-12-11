@@ -5246,8 +5246,9 @@ a numbered step. If outdented, it (today) is rendered as a bullet in the midst o
         If the user does not [=user consent|consent=] or if [=user verification=] fails, return an error code equivalent to
         "{{NotAllowedError}}" and terminate the operation.
     </li>
-
-1. Once the [=authorization gesture=] has been completed and [=user consent=] has been obtained, generate a new credential object:
+    <li id='op-makecred-step-credential-generation'>
+        Once the [=authorization gesture=] has been completed and [=user consent=] has been obtained, generate a new credential object:
+    </li>
     1. Let (|publicKey|, |privateKey|) be a new pair of cryptographic keys using the combination of {{PublicKeyCredentialType}}
         and cryptographic parameters represented by the first [=list/item=] in |credTypesAndPubKeyAlgs| that is supported by
         this authenticator.
@@ -5275,8 +5276,10 @@ a numbered step. If outdented, it (today) is rendered as a bullet in the midst o
             decrypt it.
 1. If any error occurred while creating the new credential object, return an error code equivalent to "{{UnknownError}}" and
     terminate the operation.
-1. Let |processedExtensions| be the result of [=authenticator extension processing=] [=map/for each=] supported [=extension
-    identifier=] → [=authenticator extension input=] in |extensions|.
+1. Let |processedSignedExtensions| be the result of [=authenticator extension processing=] [=map/for each=] supported [=extension
+    identifier=] → [=authenticator extension input=] in |extensions| where the result is expected in [=authenticator extension outputs=].
+1. Let |processedUnsignedExtensions| be the result of [=authenticator extension processing=] [=map/for each=] supported [=extension
+    identifier=] → [=authenticator extension input=] in |extension| where the result is expected in [=unsigned extension output=].
 1. If the [=authenticator=]:
     <dl class="switch">
         : is a U2F device
@@ -5297,13 +5300,14 @@ a numbered step. If outdented, it (today) is rendered as a bullet in the midst o
 1. Let |attestationFormat| be the first supported [=attestation statement format identifier=] from |attestationFormats|, taking into account |enterpriseAttestationPossible|.
     If |attestationFormats| contains no supported value, then let |attestationFormat| be the [=attestation statement format identifier=] most preferred by this authenticator.
 1. Let |authenticatorData| [=perform the following steps to generate an authenticator data structure|be the byte array=] specified in [[#sctn-authenticator-data]], including |attestedCredentialData| as the
-    <code>[=attestedCredentialData=]</code> and |processedExtensions|, if any, as the
+    <code>[=attestedCredentialData=]</code> and |processedSignedExtensions|, if any, as the
     <code>[=authData/extensions=]</code>.
 1. Create an [=attestation object=] for the new credential using the procedure specified in
     [[#sctn-generating-an-attestation-object]], the [=attestation statement format=] |attestationFormat|, and the values |authenticatorData|
     and |hash|, as well as {{enterprise|taking into account}} the value of |enterpriseAttestationPossible|. For more details on attestation, see [[#sctn-attestation]].
 
-On successful completion of this operation, the authenticator returns the [=attestation object=] to the client.
+On successful completion of this operation, the authenticator returns the [=attestation object=]
+and [=unsigned extension output=], if any, to the client.
 
 
 ### The <dfn>authenticatorGetAssertion</dfn> Operation ### {#sctn-op-get-assertion}
@@ -5362,7 +5366,7 @@ a numbered step. If outdented, it (today) is rendered as a bullet in the midst o
         "{{NotAllowedError}}" and terminate the operation.
     </li>
 
-1. Let |processedExtensions| be the result of [=authenticator extension processing=] [=map/for each=] supported [=extension
+1. Let |processedSignedExtensions| be the result of [=authenticator extension processing=] [=map/for each=] supported [=extension
     identifier=] → [=authenticator extension input=] in |extensions|.
 1. Increment the credential associated
     [=signature counter=] or the global [=signature counter=] value, depending on
@@ -5370,7 +5374,7 @@ a numbered step. If outdented, it (today) is rendered as a bullet in the midst o
     If the [=authenticator=] does not implement a [=signature counter=], let the [=signature counter=] value remain constant at
     zero.
 1. Let |authenticatorData| [=perform the following steps to generate an authenticator data structure|be the byte array=]
-    specified in [[#sctn-authenticator-data]] including |processedExtensions|, if any, as
+    specified in [[#sctn-authenticator-data]] including |processedSignedExtensions|, if any, as
     the <code>[=authData/extensions=]</code> and excluding <code>[=attestedCredentialData=]</code>.
 1. Let |signature| be the [=assertion signature=] of the concatenation <code>|authenticatorData| || |hash|</code> using the
     [=public key credential source/privateKey=] of |selectedCredential| as shown in <a href="#fig-signature">Figure <span class="figure-num-following"></span></a>, below. A simple,
@@ -5401,6 +5405,7 @@ a numbered step. If outdented, it (today) is rendered as a bullet in the midst o
 
             - |authenticatorData|
             - |signature|
+            - |processedUnsignedExtensions|, if nonempty.
             - |selectedCredential|.[=public key credential source/userHandle=]
 
                     Note: In cases where |allowCredentialDescriptorList| was supplied the returned
@@ -7920,8 +7925,239 @@ This permission MUST be configured per-origin and MUST NOT offer the capability 
 
 This section defines extensions that are both [=client extensions=] and [=authenticator extensions=].
 
-This section is currently empty.
+### Replaced Credentials Extension (<dfn>replacedCredentials</dfn>) ### {#sctn-replaced-credentials-extension}
 
+[=replacedCredentials|This=] [=registration extension=] reports the [=credential IDs=] of the
+[=discoverable credentials=] that preceded a newly created [=discoverable credential=] in the
+[=authenticator's=] [=credentials map=] for the same ([=RP ID=], [=user handle=]) tuple.
+[=[WRPS]=] can use this information to identify [=credential records=] that the new credential supersedes.
+
+: Extension identifier
+:: `replacedCredentials`
+
+: Operation applicability
+:: [=registration extension|Registration=]
+
+: Client extension input
+::  The value [TRUE] requests this extension.
+    The [=client=] MUST ignore this extension if the input is absent or [FALSE].
+
+    <xmp class="idl">
+    partial dictionary AuthenticationExtensionsClientInputs {
+        boolean replacedCredentials;
+    };
+    partial dictionary AuthenticationExtensionsClientInputsJSON {
+        boolean replacedCredentials;
+    };
+    </xmp>
+
+: Client extension processing
+::  1. If {{AuthenticationExtensionsClientInputs/replacedCredentials}} is not [TRUE],
+        stop processing this extension and return no output:
+    1. When a [=create/candidate authenticator=] becomes available ([step 22](#CreateCred-async-loop) of {{PublicKeyCredential/[CREATE-METHOD]}})
+        then before [make-credential](#CreateCred-InvokeAuthnrMakeCred) is invoked, determine if the [=authenticator=]
+                <!-- Bikeshed wants at least this amound of indentation to render -->
+                <dl class="switch">
+                    :   supports the `replacedCredentials` extension:
+                    ::  1. Set [=authenticator extension input=] to the [=CBOR=] boolean [TRUE].
+                        1. Let |replacedCredentials| be an empty [=list=] of {{ArrayBuffer}}.
+                        1. If the returned [=unsigned extension output=] exists and [=map/contains=] `replacedCredentials` in the,
+                            then [=list/for each=] |entry| in the <code>|processedUnsignedExtensions|.replacedCredentials.credentials</code>'s [=CBOR=] array:
+                            1. Let |replacedCredentialID| be a new {{ArrayBuffer}} created using |global|'s [=%ArrayBuffer%=],
+                                containing the bytes of |entry|.
+                            1. [=list/Append=] |replacedCredentialID| to |replacedCredentials|.
+
+                    :   does not support the `replacedCredentials` extension and supports the `authenticatorCredentialManagement` command:
+                    ::  1. Use the [=silentCredentialDiscovery=] operation to enumerate credentials for the requesting [=[RP]=].
+                            Let the result be |enumeratedCredentials|.
+                        1. Let |replacedCredentials| be an empty [=list=] of {{ArrayBuffer}}.
+                        1. [=list/For each=] |Entry| in |enumeratedCredentials|.
+                        1. Let |credentialUserHandle| be the value of <code>|Entry|.user.id</code>.
+                        1. Compare |credentialUserHandle| to <code>|{{CredentialCreationOptions/publicKey}}.{{PublicKeyCredentialCreationOptions/user}}.{{PublicKeyCredentialUserEntity/id}}</code>.
+                            If the values are
+                            <dl class=switch>
+                                :   exactly the same:
+                                ::  1. Let |replacedCredentialID| be a new {{ArrayBuffer}} created using |global|'s [=%ArrayBuffer%=],
+                                        containing the bytes of <code>|entry|.credentialID</code>.
+                                    1. [=list/Append=] |replacedCredentialID| to |replacedCredentials|.
+                                :   not exactly the same:
+                                ::  1. Continue to the next |entry|.
+                            </dl>
+
+                            Note: This processing will report replaced discoverable credentials when a corresponding non-discoverable credential is created.
+
+                    :   does not support the `replacedCredentials` extension and does not support the `authenticatorCredentialManagement` command:
+                    :: 1. Let |replacedCredentials| be null.
+                </dl>
+    1. If |replacedCredentials| is not null, set <code>{{AuthenticationExtensionsClientOutputs/replacedCredentials}}.{{ReplacedCredentialsOutput/credentials}}</code>
+        to be the value of |replacedCredentials|.
+
+: Client extension output
+::  <xmp class="idl">
+    dictionary ReplacedCredentialsOutput {
+        sequence<ArrayBuffer> credentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputs {
+        ReplacedCredentialsOutput replacedCredentials;
+    };
+
+    dictionary ReplacedCredentialsOutputJSON {
+        sequence<Base64URLString> credentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputsJSON {
+        ReplacedCredentialsOutputJSON replacedCredentials;
+    };
+    </xmp>
+
+: Authenticator extension input
+::  <xmp class="example" highlight="cddl">
+    $$extensionInput //= (
+      replacedCredentials: true
+    )
+    </xmp>
+
+: Authenticator extension processing
+::  1. When processing a valid input during [=authenticatorMakeCredential=],
+        let |replacedCredentialIDs| be a new empty [=list=] of [=CBOR=] byte string.
+    1. If during the [credential generation step](#op-makecred-step-credential-generation)
+        the operation creates a [=public key credential source=]
+        and there exists one or many [=client-side discoverable public key credential sources=],
+        immediately before removing an entry to enforce the [=maximum credential count=] or
+        appending the new credential source to the [=credentials map=]:
+        1. Let |key| be the ([=public key credential source/rpId=], [=public key credential source/userHandle=])
+            tuple of the new [=public key credential source=].
+        1. If this [=authenticator=]'s [=credential map=] [|key|] [=map/exists=], then [=list/for each=] |source| in that entry,
+            [=list/append=] <code>|source|.[=public key credential source/id=]</code> to |replacedCredentialIDs|.
+    1. When computing |processedUnsignedExtensions|, return a [=CBOR=] map whose `credentials` member is an array containing the elements of
+        |replacedCredentialIDs| as byte strings.
+
+: Authenticator extension output
+::  <xmp class="example" highlight="cddl">
+    $$unsignedExtensionOutput //= (
+        replacedCredentials: {
+          credentials: [* bstr],
+        }
+    )
+    </xmp>
+
+Note: A reported credential may still be usable with an explicit {{PublicKeyCredentialRequestOptions/allowCredentials}} list.
+    If a [=[RP]=] uses this output to retire [=credential records=], it should act only on records for the account and [=RP ID=]
+    of the current [=registration ceremony=], and only after successfully storing the new [=credential record=].
+
+### Restore Credentials Extension (<dfn>restoreCredentials</dfn>) ### {#sctn-restore-credentials-extension}
+
+[=restoreCredentials|This=] [=authentication extension=] reports the [=credential IDs=] of other [=discoverable credentials=]
+still stored in the [=authenticator=]'s [=credentials map=] for the same ([=RP ID=], [=user handle=])
+as the credential used to generate the [=assertion=].
+A [=[RP]=] can use these IDs to retry authentication when it has no [=credential record=] for the credential that produced the assertion.
+
+: Extension identifier
+:: `restoreCredentials`
+
+: Operation applicability
+:: [=authentication extension|Authentication=]
+
+: Client extension input
+:: The value [TRUE] requests this extension.
+    The [=client=] MUST ignore this extension if the input is absent or [FALSE].
+
+    <xmp class="idl">
+    partial dictionary AuthenticationExtensionsClientInputs {
+        boolean restoreCredentials;
+    };
+    partial dictionary AuthenticationExtensionsClientInputsJSON {
+        boolean restoreCredentials;
+    };
+    </xmp>
+
+: Client extension processing
+:: When [[#sctn-getAssertion|generating an authentication assertion]]:
+        1. If {{AuthenticationExtensionsClientInputs/restoreCredentials}} is present
+            and has the value [TRUE], set the [=authenticator extension input=]
+            to the [=CBOR=] boolean [TRUE].
+        1. After a successful [=authenticatorGetAssertion=] operation, if the returned
+            [=unsigned extension output=] contains an incorrect response,
+            stop processing this extension and return no output.
+        1. Let |existingCredentials| be an empty [=list=] of {{ArrayBuffer}}.
+        1. [=list/For each=] byte string |entry| in the `existingCredentials` array:
+            1. Let |credentialID| be a new {{ArrayBuffer}}, created using |global|'s [=%ArrayBuffer%=],
+                containing the bytes of |entry|.
+            1. [=list/Append=] |credentialID| to |existingCredentials|.
+        1. Set {{AuthenticationExtensionsClientOutputs/restoreCredentials}} to a {{RestoreCredentialsOutput}}
+            whose {{RestoreCredentialsOutput/existingCredentials}} member is |existingCredentials|.
+
+: Client extension output
+:: A present {{RestoreCredentialsOutput/existingCredentials}} member contains the reported
+    [=credential IDs=] in the order returned by the authenticator.
+    {{PublicKeyCredential/toJSON()}} represents each ID using [=base64url encoding=].
+
+    <xmp class="idl">
+    dictionary RestoreCredentialsOutput {
+        required sequence<ArrayBuffer> existingCredentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputs {
+        RestoreCredentialsOutput restoreCredentials;
+    };
+
+    dictionary RestoreCredentialsOutputJSON {
+        required sequence<Base64URLString> existingCredentials;
+    };
+
+    partial dictionary AuthenticationExtensionsClientOutputsJSON {
+        RestoreCredentialsOutputJSON restoreCredentials;
+    };
+    </xmp>
+
+: Authenticator extension input
+:: The [=CBOR=] value [TRUE] requests this extension.
+    The [=authenticator=] MUST ignore this extension if the input is absent or [FALSE].
+
+    <xmp class="example" highlight="cddl">
+    $$extensionInput //= (
+      restoreCredentials: true
+    )
+    </xmp>
+
+: Authenticator extension processing
+::  When computing |processedUnsignedExtensions| in [=authenticatorGetAssertion=],
+    after any cleanup permitted by |cleanUpAllowed|:
+        1. Let |existingCredentialIDs| be a new empty [=list=].
+        1. Let |userHandle| be <code>|selectedCredential|.[=public key credential source/userHandle=]</code>,
+        1. If |userHandle| is not null and this [=authenticator=]'s
+            [=credential map=] [(|rpId|, |userHandle|)] [=map/exists=]:
+            1. Let |credentialList| be that entry.
+            1. If |credentialList| [=list/contains=] |selectedCredential|,
+                then [=list/for each=] |source| in |credentialList|,
+                1. If |source| differs from |selectedCredential|,
+                    [=list/append=] <code>|source|.[=public key credential source/id=]</code>
+                    to |existingCredentialIDs|.
+        1. In [=unsigned extension output=] add a [=map/key=] `restoreCredentials` which has a [=map/value=] of
+            a [=CBOR=] map with an `existingCredentials` member which is an array whose value is
+            |existingCredentialIDs| where each element is encoded as a byte string.
+
+    Note: A [=server-side credential=] yields an empty array.
+        The credential selection and cleanup steps of [=authenticatorGetAssertion=]
+        apply independently of this extension.
+
+: Authenticator extension output
+::
+    <xmp class="example" highlight="cddl">
+    $$unsignedExtensionOutput //= (
+      restoreCredentials: {
+        existingCredentials: [*bstr],
+      }
+    )
+    </xmp>
+
+Note: If the [=[RP]=] has no [=credential record=] for the asserted credential,
+    it cannot verify the [=assertion signature=].
+    It may use `existingCredentials` as a hint to make a new request with
+    {{PublicKeyCredentialRequestOptions/allowCredentials}} limited to matching
+    [=credential records=] it still accepts for the applicable [=user account=] and [=RP ID=].
+    Authentication succeeds only after the [=[RP]=] [[#sctn-verifying-assertion|verifies the resulting assertion]].
 
 # User Agent Automation # {#sctn-automation}
 
