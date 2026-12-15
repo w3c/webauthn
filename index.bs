@@ -200,6 +200,10 @@ spec: FIDO-CTAP; urlPrefix: https://fidoalliance.org/specs/fido-v2.3-ps-20260226
     type: dfn
         text: §6. Authenticator API; url: authenticator-api
         text: large, per-credential blobs; url: authenticatorLargeBlobs
+        text: credBlob; url: sctn-credBlob-extension
+        text: credProtect; url: sctn-credProtect-extension
+        text: thirdPartyPayment; url: sctn-thirdPartyPayment-extension
+        text: hmac-secret; url: sctn-hmac-secret-extension
 
 spec: FIDO-APPID; urlPrefix: https://fidoalliance.org/specs/fido-v2.0-id-20180227/fido-appid-and-facets-v2.0-id-20180227.html
     type: dfn
@@ -4656,6 +4660,18 @@ in its [=credentials map=].
 The [=maximum credential count=] SHOULD be at least two
 to support credential restoration and algorithm upgrades,
 but a value of one is also supported for backwards compatibility.
+[=Authenticators=] that sync [=multi-device credentials=] across devices SHOULD support a [=maximum credential count=] of at least three (or unbounded),
+so that concurrent credential creations or upgrades on out-of-sync devices do not evict a credential known to the [=[RP]=] before sync merges and recovery can occur.
+
+<div class="example">
+    Suppose a user has a synced [=multi-device credential=] `A` on two devices.
+    Device 1 upgrades `A` to `B1` and the [=[RP]=] replaces `A` with `B1`.
+    Before `B1` finishes syncing, Device 2 (still holding only `A`) signs in and creates another credential `B2` (for example, via [=algUpgrade=]),
+    which the [=[RP]=] rejects because it no longer recognizes `A`.
+    When Device 2 later syncs `[A, B2]` with `[A, B1]`, an [=authenticator=] with a [=maximum credential count=] of 2 would have to evict one of the three credentials, 
+    potentially evicting `B1` and leaving only `[A, B2]`, neither of which is known to the [=[RP]=].
+    With a [=maximum credential count=] of at least 3, all three credentials `[A, B1, B2]` are retained, allowing the [=[RP]=] to recover `B1`.
+</div>
 
 Authenticators MAY remove credentials from the [=list=] associated with an
 ([=rpId=], [=public key credential source/userHandle=]) key
@@ -5201,6 +5217,94 @@ The result of <dfn for="credential id">looking up</dfn> a [=credential id=] |cre
 1. Return `null`.
 
 
+### Create a Public Key Credential Algorithm ### {#sctn-op-create-cred}
+
+This algorithm defines the procedure for an [=authenticator=] <dfn for="authenticator">creating a public key credential</dfn>.
+It takes the following input parameters:
+
+: |authenticator|
+:: The [=authenticator=] creating the credential.
+: |rpId|
+:: The [=RP ID=] to scope the new credential to.
+: |userHandle|
+:: The [=user handle=] for the [=user account=], or `null` if |isDiscoverable| is [FALSE].
+: |otherUI|
+:: OPTIONAL other information used by |authenticator| to inform its UI.
+: |type|
+:: The {{PublicKeyCredentialType}} for the new credential.
+: |alg|
+:: The {{COSEAlgorithmIdentifier}} for the new credential's key pair.
+: |isDiscoverable|
+:: A Boolean value indicating whether to create a [=client-side discoverable public key credential source=].
+: |extensions|
+:: An OPTIONAL [=CBOR=] [=map=] from [=extension identifiers=] to their [=authenticator extension inputs=], if any.
+: |sourceCredential|
+:: An OPTIONAL existing [=public key credential source=] from which this credential is being upgraded (for example, via [=algUpgrade=]).
+
+When invoked, |authenticator| MUST perform the following procedure:
+
+1. Let (|publicKey|, |privateKey|) be a new pair of cryptographic keys using |type| and |alg|.
+1. Let |credentialSource| be a new [=public key credential source=] with the fields:
+    <dl link-for="public key credential source">
+        : [=type=]
+        :: |type|
+        : [=privateKey=]
+        :: |privateKey|
+        : [=rpId=]
+        :: |rpId|
+        : [=userHandle=]
+        :: |userHandle|
+        : [=otherUI=]
+        :: |otherUI|
+    </dl>
+1. If |sourceCredential| was supplied:
+    1. Set |credentialSource|'s [=backup eligibility=] [=credential property=] to |sourceCredential|'s [=backup eligibility=].
+    1. Transfer any per-credential extension state and secrets associated with |sourceCredential| to |credentialSource| as specified by each supported extension.
+1. Otherwise:
+    1. Set |credentialSource|'s [=backup eligibility=] [=credential property=] as determined by |authenticator|.
+1. Set |credentialSource|'s [=backup state=] [=credential property=] to reflect whether |credentialSource| is currently [=backed up=].
+1. If |isDiscoverable| is [TRUE]:
+    1. Let |credentialId| be a new [=credential id=].
+    1. Set |credentialSource|.[=public key credential source/id=] to |credentialId|.
+    1. Let |credentials| be |authenticator|'s [=credentials map=].
+    1. Let |key| be (|rpId|, |userHandle|).
+    1. If |credentials|[|key|] does not [=map/exist=]:
+        1. [=map/Set=] |credentials|[|key|] to a new empty [=list=].
+    1. Let |credentialList| be |credentials|[|key|].
+    1. If the [=list/size=] of |credentialList| is greater than or equal to
+        |authenticator|'s [=maximum credential count=]:
+        1. If |sourceCredential| was supplied, [=list/remove=] the first [=list/item=] (the oldest credential) in |credentialList| that is not |sourceCredential|.
+        1. Otherwise, [=list/remove=] the first [=list/item=] (the oldest credential) from |credentialList|.
+    1. [=list/Append=] |credentialSource| to |credentialList|.
+1. Otherwise:
+    1. Let |credentialId| be the result of serializing and encrypting |credentialSource| so that only |authenticator| can
+        decrypt it.
+1. If any error occurred while creating or storing |credentialSource|, return failure.
+1. Let |processedExtensions| be empty.
+    If |extensions| was supplied and is not empty, set |processedExtensions| to the result of [=authenticator extension processing=]
+    [=map/for each=] supported [=extension identifier=] → [=authenticator extension input=] in |extensions|.
+1. If |authenticator|:
+    <dl class="switch">
+        : is a U2F device
+        :: let the [=signature counter=] value for the new credential be zero. (U2F devices may support signature counters but do not return a counter when making a credential. See [[FIDO-U2F-Message-Formats]].)
+
+        : supports a global [=signature counter=]
+        ::  Use the global [=signature counter=]'s actual value when generating
+              [=authenticator data=].
+
+        : supports a per credential [=signature counter=]
+        :: allocate the counter, associate it with |credentialSource|, and initialize the counter value as zero.
+
+        : does not support a [=signature counter=]
+        :: let the [=signature counter=] value for the new credential be constant at zero.
+    </dl>
+1. Let |attestedCredentialData| be the [=attested credential data=] byte array including |credentialId| and |publicKey|.
+1. Let |authenticatorData| [=perform the following steps to generate an authenticator data structure|be the byte array=] specified in [[#sctn-authenticator-data]],
+    including |attestedCredentialData| as the <code>[=attestedCredentialData=]</code>
+    and |processedExtensions|, if any, as the <code>[=authData/extensions=]</code>.
+1. Return |authenticatorData|.
+
+
 ### The <dfn>authenticatorMakeCredential</dfn> Operation ### {#sctn-op-make-cred}
 
 Before invoking this operation, the client MUST invoke the [=authenticatorCancel=] operation
@@ -5295,64 +5399,18 @@ a numbered step. If outdented, it (today) is rendered as a bullet in the midst o
     </li>
 
 1. Once the [=authorization gesture=] has been completed and [=user consent=] has been obtained, generate a new credential object:
-    1. Let (|publicKey|, |privateKey|) be a new pair of cryptographic keys using the combination of {{PublicKeyCredentialType}}
-        and cryptographic parameters represented by the first [=list/item=] in |credTypesAndPubKeyAlgs| that is supported by
-        this authenticator.
-    1. Let |userHandle| be <code>|userEntity|.{{PublicKeyCredentialUserEntity/id}}</code>.
-    1. Let |credentialSource| be a new [=public key credential source=] with the fields:
-        <dl link-for="public key credential source">
-            : [=type=]
-            :: {{PublicKeyCredentialType/public-key}}.
-            : [=privateKey=]
-            :: |privateKey|
-            : [=rpId=]
-            :: <code>|rpEntity|.{{PublicKeyCredentialRpEntity/id}}</code>
-            : [=userHandle=]
-            :: |userHandle|
-            : [=otherUI=]
-            :: Any other information the authenticator chooses to include.
-        </dl>
-    1. If |requireResidentKey| is [TRUE] or the authenticator chooses to create a [=client-side discoverable public key credential source=]:
-        1. Let |credentialId| be a new [=credential id=].
-        1. Set |credentialSource|.[=public key credential source/id=] to |credentialId|.
-        1. Let |credentials| be this authenticator's [=credentials map=].
-        1. Let |key| be (<code>|rpEntity|.{{PublicKeyCredentialRpEntity/id}}</code>, |userHandle|).
-        1. If |credentials|[|key|] does not [=map/exist=]:
-            1. [=map/Set=] |credentials|[|key|] to a new empty [=list=].
-        1. Let |credentialList| be |credentials|[|key|].
-        1. If the [=list/size=] of |credentialList| is greater than or equal to
-            this authenticator's [=maximum credential count=]:
-            1. [=list/Remove=] the first [=list/item=] (the oldest credential) from |credentialList|.
-        1. [=list/Append=] |credentialSource| to |credentialList|.
-    1. Otherwise:
-        1. Let |credentialId| be the result of serializing and encrypting |credentialSource| so that only this authenticator can
-            decrypt it.
-1. If any error occurred while creating the new credential object, return an error code equivalent to "{{UnknownError}}" and
-    terminate the operation.
-1. Let |processedExtensions| be the result of [=authenticator extension processing=] [=map/for each=] supported [=extension
-    identifier=] → [=authenticator extension input=] in |extensions|.
-1. If the [=authenticator=]:
-    <dl class="switch">
-        : is a U2F device
-        :: let the [=signature counter=] value for the new credential be zero. (U2F devices may support signature counters but do not return a counter when making a credential. See [[FIDO-U2F-Message-Formats]].)
-
-        : supports a global [=signature counter=]
-        ::  Use the global [=signature counter=]'s actual value when generating
-              [=authenticator data=].
-
-        : supports a per credential [=signature counter=]
-        :: allocate the counter, associate it with the new credential, and initialize the counter value as zero.
-
-        : does not support a [=signature counter=]
-        :: let the [=signature counter=] value for the new credential be constant at zero.
-    </dl>
-
-1. Let |attestedCredentialData| be the [=attested credential data=] byte array including the |credentialId| and |publicKey|.
+    1. Let (|type|, |alg|) be the combination of {{PublicKeyCredentialType}} and cryptographic parameters represented by
+        the first [=list/item=] in |credTypesAndPubKeyAlgs| that is supported by this authenticator.
+    1. Let |isDiscoverable| be [TRUE] if |requireResidentKey| is [TRUE] or this authenticator chooses to create a
+        [=client-side discoverable public key credential source=], and [FALSE] otherwise.
+    1. Let |authenticatorData| be the result of this authenticator [=authenticator/creating a public key credential=] with
+        <code>|rpEntity|.{{PublicKeyCredentialRpEntity/id}}</code>,
+        <code>|userEntity|.{{PublicKeyCredentialUserEntity/id}}</code>,
+        any other information the authenticator chooses to include as |otherUI|,
+        |type|, |alg|, |isDiscoverable|, and |extensions|.
+    1. If |authenticatorData| is failure, return an error code equivalent to "{{UnknownError}}" and terminate the operation.
 1. Let |attestationFormat| be the first supported [=attestation statement format identifier=] from |attestationFormats|, taking into account |enterpriseAttestationPossible|.
     If |attestationFormats| contains no supported value, then let |attestationFormat| be the [=attestation statement format identifier=] most preferred by this authenticator.
-1. Let |authenticatorData| [=perform the following steps to generate an authenticator data structure|be the byte array=] specified in [[#sctn-authenticator-data]], including |attestedCredentialData| as the
-    <code>[=attestedCredentialData=]</code> and |processedExtensions|, if any, as the
-    <code>[=authData/extensions=]</code>.
 1. Create an [=attestation object=] for the new credential using the procedure specified in
     [[#sctn-generating-an-attestation-object]], the [=attestation statement format=] |attestationFormat|, and the values |authenticatorData|
     and |hash|, as well as {{enterprise|taking into account}} the value of |enterpriseAttestationPossible|. For more details on attestation, see [[#sctn-attestation]].
@@ -7150,6 +7208,7 @@ it MUST also specify the [=CBOR=] [=authenticator extension input=] argument
 sent via the [=authenticatorGetAssertion=] or [=authenticatorMakeCredential=] call,
 the [=authenticator extension processing=] rules, and the [=CBOR=] [=authenticator extension output=] value.
 Extensions MAY specify [=unsigned extension outputs=].
+Extensions that associate per-credential state or secrets with a [=public key credential source=] SHOULD also specify how that state is handled when a new credential is created from an existing credential (such as via [=algUpgrade=]).
 
 Any [=client extension=] that is processed by the client MUST return a [=client extension output=] value so that the [=[WRP]=]
 knows that the extension was honored by the client. Similarly, any extension that requires authenticator processing MUST return
@@ -7686,6 +7745,9 @@ but also cannot be deleted by the client since the [=authenticator data=] is sig
                 set <code>|results|.{{AuthenticationExtensionsPRFValues/second}}</code> to <code>PRF(|salt2|)</code>.
         1. Use some unspecified mechanism to convey |results| to the [=client=] as the PRF outputs.
 
+: Credential upgrade processing
+::  When an [=authenticator=] creates a new [=public key credential source=] from an existing [=public key credential source=] |sourceCredential| (as in [=algUpgrade=]), if |sourceCredential| has an associated |PRF| (or [[!FIDO-CTAP]] [=hmac-secret=] values) — including if |PRF| is initialized for |sourceCredential| during the same [=authenticatorGetAssertion=] operation — the [=authenticator=] MUST associate the same |PRF| (or [=hmac-secret=] values) with the new [=public key credential source=], so that PRF evaluations produce identical outputs for both credentials.
+
 : Client extension output
 :: <xmp class="idl">
     dictionary AuthenticationExtensionsPRFOutputs {
@@ -7856,6 +7918,11 @@ However, [=authenticators=] that do not utilize [[!FIDO-CTAP]] do not necessaril
 : Authenticator extension processing
 :: [=largeblob|This extension=] directs the user-agent to cause the large blob to be stored on, or retrieved from, the authenticator. It thus does not specify any direct authenticator interaction for [=[RPS]=].
 
+: Credential upgrade processing
+::  When an [=authenticator=] creates a new [=public key credential source=] from an existing [=public key credential source=] |sourceCredential| (as in [=algUpgrade=]), if |sourceCredential| supports large blobs, the [=authenticator=] MUST preserve large blob support on the new [=public key credential source=] and transfer any associated large blob to it. If the current [=authentication ceremony=] includes a large blob write (which may occur after [=authenticatorGetAssertion=]), the written data MUST also be reflected on the new [=public key credential source=].
+
+    Note: Subsequent writes to the new [=public key credential source=]'s large blob are not required to remain consistent with any backed-up credentials remaining in the [=credentials map=].
+
 ### Remote Client Data JSON extension (<dfn>remoteClientDataJSON</dfn>) ### {#sctn-remote-client-data-json-extension}
 
 <dfn>Remote desktop web client</dfn> let users interact with the (native) desktop environment of a remote host from a local client (web) application.
@@ -8002,7 +8069,141 @@ This permission MUST be configured per-origin and MUST NOT offer the capability 
 
 This section defines extensions that are both [=client extensions=] and [=authenticator extensions=].
 
-This section is currently empty.
+### Algorithm Upgrade Extension (<dfn>algUpgrade</dfn>) ### {#sctn-alg-upgrade-extension}
+
+[=algUpgrade|This=] [=client extension|client=] and [=authenticator extension|authenticator=] [=authentication extension=]
+allows a [=[RP]=] to upgrade an existing [=credential=] to a different cryptographic algorithm during an [=authentication ceremony=].
+When processed by a capable [=authenticator=], if the selected credential does not already use the [=[RP]=]'s most-preferred algorithm
+that is also supported by the [=authenticator=], the [=authenticator=] creates a new [=public key credential source=]
+using that algorithm. The credential is returned as [=authenticator data=] wrapped inside the signed [=authenticator extension output=]
+of the assertion generated by the existing credential. This transfers trust from the existing credential
+to the newly created credential without requiring a separate [=registration ceremony=] or a new [=attestation statement=].
+
+If the selected credential already uses that algorithm, or if none of the requested algorithms are supported, no new credential is created.
+
+: Extension identifier
+:: `algUpgrade`
+
+: Operation applicability
+:: [=authentication extension|Authentication=]
+
+: Client extension input
+::  <xmp class="idl">
+    dictionary AuthenticationExtensionsAlgUpgradeInputs {
+        required sequence<PublicKeyCredentialParameters> pubKeyCredParams;
+    };
+
+    partial dictionary AuthenticationExtensionsClientInputs {
+        AuthenticationExtensionsAlgUpgradeInputs algUpgrade;
+    };
+    partial dictionary AuthenticationExtensionsClientInputsJSON {
+        AuthenticationExtensionsAlgUpgradeInputs algUpgrade;
+    };
+    </xmp>
+
+    <div dfn-type="dict-member" dfn-for="AuthenticationExtensionsAlgUpgradeInputs">
+        :   <dfn>pubKeyCredParams</dfn>
+        ::  A sequence of {{PublicKeyCredentialParameters}} specifying the desired cryptographic algorithms for the upgraded credential,
+            ordered from most preferred to least preferred.
+    </div>
+
+: Authenticator extension input
+::  <xmp highlight="cddl">
+    $$extensionInput //= (
+      algUpgrade: [+ int]
+    )
+    </xmp>
+
+    A non-empty [=CBOR=] array of {{COSEAlgorithmIdentifier}} values, ordered from most preferred to least preferred.
+
+: Client extension processing ([=authentication extension|authentication=])
+::  1. Let |algs| be a new empty [=list=].
+    1. [=list/For each=] |current| of <code>{{AuthenticationExtensionsClientInputs/algUpgrade}}.{{AuthenticationExtensionsAlgUpgradeInputs/pubKeyCredParams}}</code>:
+        1. If <code>|current|.{{PublicKeyCredentialParameters/type}}</code> does not contain a {{PublicKeyCredentialType}} supported by this implementation, then [=iteration/continue=].
+        1. [=list/Append=] <code>|current|.{{PublicKeyCredentialParameters/alg}}</code> to |algs|.
+    1. If |algs| [=list/is empty=], ignore this extension (do not include it in |authenticatorExtensions|) and abort these steps.
+    1. Otherwise, let the [=CBOR=] [=authenticator extension input=] for `algUpgrade` be the CBOR array containing the elements of |algs| in order.
+    1. Upon receiving a successful response from the [=authenticator=], if the returned [=authenticator data=]'s [=authData/extensions=] contains an entry for `algUpgrade`:
+        1. If the `algUpgrade` entry is a [=CBOR=] map containing an `authData` byte string, [=map/set=] <code>[=assertionCreationData/clientExtensionResults=]["{{AuthenticationExtensionsClientOutputs/algUpgrade}}"]</code> to [TRUE].
+        1. Otherwise, [=map/set=] <code>[=assertionCreationData/clientExtensionResults=]["{{AuthenticationExtensionsClientOutputs/algUpgrade}}"]</code> to [FALSE].
+
+: Authenticator extension processing
+::  When invoked during [=authenticatorGetAssertion=] with [=authenticator extension input=] |algs| and selected credential |selectedCredential|:
+
+    1. If |selectedCredential| is a [=client-side discoverable credential=] and this [=authenticator=]'s [=maximum credential count=] is less than 2, ignore this extension and abort these steps.
+
+        Note: [=Authenticators=] with [=server-side credential storage modality=] inherently support restoring previous credentials via allow-lists and are therefore eligible to process this extension.
+
+    1. Let |selectedAlg| be the first [=list/item=] in |algs| that is supported by this [=authenticator=].
+        If no [=list/item=] in |algs| is supported by this [=authenticator=], return an empty [=CBOR=] map `{}` as the [=authenticator extension output=] and abort these steps.
+
+    1. If |selectedCredential|'s cryptographic algorithm is equal to |selectedAlg|, return an empty [=CBOR=] map `{}` as the [=authenticator extension output=] and abort these steps.
+
+    1. Let |isDiscoverable| be [TRUE] if |selectedCredential| is a [=client-side discoverable public key credential source=], and [FALSE] otherwise.
+
+    1. Let |newAuthenticatorData| be the result of this [=authenticator=] [=authenticator/creating a public key credential=] with
+        |selectedCredential|.[=public key credential source/rpId=],
+        |selectedCredential|.[=public key credential source/userHandle=],
+        a copy of |selectedCredential|.[=public key credential source/otherUI=],
+        |selectedCredential|.[=public key credential source/type=],
+        |selectedAlg|, |isDiscoverable|, no |extensions|, and |selectedCredential| as |sourceCredential|.
+
+        If |newAuthenticatorData| is failure, return an empty [=CBOR=] map `{}` as the [=authenticator extension output=] and abort these steps.
+
+        Note: Because no |extensions| are passed, |newAuthenticatorData| MUST NOT include any [=authenticator extension outputs=] (the [=authData/flags/ED=] bit is unset).
+        Per-credential extension state is transferred from |selectedCredential| according to each extension's specification (see, for example, [=prf=] and [=largeBlob=]; external extensions with per-credential state such as [=credBlob=], [=credProtect=], and [=thirdPartyPayment=] in [[!FIDO-CTAP]] should define equivalent transfer behavior).
+
+    1. Return the [=CBOR=] map `{ "authData": |newAuthenticatorData| }` as the [=authenticator extension output=] for `algUpgrade`.
+
+: Authenticator extension output
+::  <xmp highlight="cddl">
+    $$extensionOutput //= (
+      algUpgrade: {
+        ? authData: bstr,
+      }
+    )
+    </xmp>
+
+    If a new credential was created, `authData` contains the [=authenticator data=] for the newly created credential.
+    If the extension was processed without creating a new credential (for example, because the selected credential already uses the most-preferred supported algorithm), the map is empty.
+
+: Client extension output
+::  Returns [TRUE] if the [=authenticator=] processed the extension and created a new credential,
+    or [FALSE] if the [=authenticator=] processed the extension without creating a new credential.
+    The newly created credential's [=authenticator data=] is intentionally omitted from the unsigned [=client extension output=] and MUST be obtained by the [=[RP]=] from the signed [=authenticator extension output=] in {{AuthenticatorAssertionResponse/authenticatorData}}.
+
+    <xmp class="idl">
+    partial dictionary AuthenticationExtensionsClientOutputs {
+        boolean algUpgrade;
+    };
+    partial dictionary AuthenticationExtensionsClientOutputsJSON {
+        boolean algUpgrade;
+    };
+    </xmp>
+
+: [=[RP]=] processing
+::  When verifying an assertion in [[#sctn-verifying-assertion]], if the [=[RP]=] requested `algUpgrade`:
+
+    1. Complete all standard assertion verification steps through [=signature counter=] verification using the existing |credentialRecord| before processing the `algUpgrade` output.
+        If the [=[RP]=] no longer trusts the cryptographic algorithm of |credentialRecord|, it SHOULD NOT accept an upgraded credential signed by |credentialRecord| without additional verification (such as step-up authentication).
+    1. Inspect the signed [=authData/extensions=] map inside |authData| (from {{AuthenticatorAssertionResponse/authenticatorData}}) for the `algUpgrade` key.
+        If `algUpgrade` is not present or does not contain an `authData` byte string, no upgrade occurred.
+    1. Otherwise, let |newAuthData| be the value of `authData` and verify it following the [=authenticator data=] and credential verification steps in [[#sctn-registering-a-new-credential]], with the following adjustments:
+        - Verify that the [=authData/flags/AT=] bit of the [=flags=] in |newAuthData| is set, and the [=authData/flags/ED=] bit is NOT set.
+        - Verify that the [=UP=] bit of the [=flags=] in |newAuthData| is set (even if <code>|options|.{{CredentialRequestOptions/mediation}}</code> is {{CredentialMediationRequirement/conditional}}), and verify the [=authData/flags/UV=] bit according to whether [=user verification=] was required for this assertion.
+        - Verify that the [=authData/flags/BE=] bit of the [=flags=] in |newAuthData| matches |credentialRecord|.[$credential record/backupEligible$].
+        - Use <code>{{AuthenticationExtensionsAlgUpgradeInputs}}.{{AuthenticationExtensionsAlgUpgradeInputs/pubKeyCredParams}}</code> in place of <code>{{PublicKeyCredentialCreationOptions}}.{{PublicKeyCredentialCreationOptions/pubKeyCredParams}}</code> when verifying the `"alg"` parameter of the [=credential public key=].
+        - Skip the attestation verification steps (<a href="#reg-ceremony-verify-attestation">verifying the attestation statement</a>, <a href="#reg-ceremony-attestation-trust-anchors">obtaining trust anchors</a>, and <a href="#reg-ceremony-assess-trust">assessing attestation trustworthiness</a>) and <a href="#reg-ceremony-verify-extension-outputs">extension output processing</a>, as upgraded credentials do not carry an [=attestation statement=] or [=authenticator extension outputs=].
+    1. If all checks succeed:
+        1. Construct a new [=credential record=] as in <a href="#reg-ceremony-create-credential-record">creating a credential record</a>, using the [=credential ID=] from |newAuthData|, copying [$credential record/transports$] and any other relevant metadata from |credentialRecord|, and setting [$credential record/uvInitialized$] as follows:
+            - Start with |credentialRecord|.[$credential record/uvInitialized$].
+            - If it is [FALSE] and the [=authData/flags/UV=] bit of |newAuthData| is set, update it to [TRUE] only if authorized as required by <a href="#authn-ceremony-update-credential-record">updating the credential record</a>.
+        1. Replace |credentialRecord| for the user account with the new [=credential record=] instead of <a href="#authn-ceremony-update-credential-record">updating the credential record</a>.
+            For [=multi-device credentials=], the [=[RP]=] MAY retain |credentialRecord| for a grace period before removing it to accommodate sync latency.
+    1. Otherwise (if any check in the previous step fails), the [=[RP]=] MUST NOT replace |credentialRecord|, and MAY either ignore the upgrade (proceeding with <a href="#authn-ceremony-update-credential-record">updating the credential record</a>) or fail the [=authentication ceremony=].
+
+        Note: Upgraded credentials do not carry an [=attestation statement=]. If the [=[RP]=] trusted the attestation of |credentialRecord| when it was originally registered, trust is transferred to the upgraded credential via the assertion signature generated by |credentialRecord|.
+
 
 
 # User Agent Automation # {#sctn-automation}
@@ -8802,6 +9003,10 @@ This section registers the below-listed [=extension identifier=] values, newly d
 - WebAuthn Extension Identifier: largeBlob
 - Description: This [=client extension|client=] [=registration extension=] and [=authentication extension=] allows a [=[RP]=] to store opaque data associated with a credential.
 - Specification Document: Section [[#sctn-large-blob-extension]] of this specification
+    <br/><br/>
+- WebAuthn Extension Identifier: algUpgrade
+- Description: This [=client extension|client=] and [=authenticator extension|authenticator=] [=authentication extension=] allows a [=[RP]=] to upgrade an existing [=credential=] to a different cryptographic algorithm during an [=authentication ceremony=].
+- Specification Document: Section [[#sctn-alg-upgrade-extension]] of this specification
 
 
 ## Well-Known URI Registration ## {#sctn-well-known-uri-reg}
