@@ -183,31 +183,28 @@ partial dictionary AuthenticationExtensionsClientInputs {
   AuthenticationExtensionsAlgUpgradeInputs algUpgrade;
 };
 
-dictionary AuthenticationExtensionsAlgUpgradeOutputs {
-  // Make credential authenticator data.
-  ArrayBuffer authenticatorData;
-};
-
 partial dictionary AuthenticationExtensionsClientOutputs {
-  AuthenticationExtensionsAlgUpgradeOutputs algUpgrade;
+  // True if a new cred was created, false if processed without creating one.
+  // The new credential's authenticatorData is intentionally omitted from unsigned
+  // client outputs and must be read from the signed authenticatorData extensions.
+  boolean algUpgrade;
 };
 
 $$extensionInput //= (
-  algUpgrade: {
-    pubKeyCredParams: [* { type: tstr, alg: int }],
-  }
+  // Non-empty array of COSE algorithm identifiers.
+  algUpgrade: [+ int]
 )
 
 // Signed extension outputs.
 $$extensionOutput //= (
   algUpgrade: {
-    // Make credential authenticator data.
-    authData: bstr,
+    // Make credential authenticator data (absent if no upgrade occurred).
+    ? authData: bstr,
   }
 )
 ```
 
-Upon receiving this extension, a capable authenticator will examine the list of algorithms on `pubKeyCredParams`, finding the first algorithm `alg` it supports. If a credential for the RPID and user id with `alg` exists, the authenticator will complete the get assertion operation like usual.
+Upon receiving this extension, a capable authenticator will examine the list of algorithms on `pubKeyCredParams`, finding the first algorithm `alg` it supports. If the selected credential already uses `alg`, the authenticator will complete the get assertion operation like usual and return an empty map `{}` as the `algUpgrade` authenticator extension output. The client extension output will be set to `false`.
 
 Otherwise, the authenticator will create a new credential with `alg` and generate a corresponding `authenticatorData` structure. The authenticator will then use the old credential to generate a normal assertion, including the new `authenticatorData` as part of the signed extension outputs. This operation transfers trust from the original to the newly created credential[^1].
 
