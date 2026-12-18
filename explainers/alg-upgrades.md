@@ -23,8 +23,12 @@ We want the simplest solution that meets our goals, since new complexity will cu
 
 ## Non-goals
 
-* Rotating credentials within the same algorithm.  
-* Providing a composite signature scheme on top of the WebAuthn protocol.  
+* Rotating credentials within the same algorithm.
+* Providing a composite signature scheme on top of the WebAuthn protocol. In particular:
+  * Addressing the case where an algorithm is discovered to be unsafe, and the relying party would like to switch to a different algorithm without either having to trust the now untrusted algorithm once, or stepping the user up through some other authentication method.
+  * Addressing the case where an adversary develops an unknown capability to compromise an algorithm trusted by the relying party.
+
+  Relying parties interested in these advanced capabilities should consider using hybrid signature schemes instead. This proposal does not preclude the standardization of hybrid algorithms.
 * Allowing the relying party to select between a set of previously agreed upon keys at sign in time.
 
 ## High level proposal
@@ -157,7 +161,7 @@ There is no valid use case for calling this method with shadowed credential IDs.
 
 `signalAllAcceptedCredentials` will provide a secondary recovery path for authenticators that support the signal API. For example, suppose a user visits a management screen that allows them to register a new passkey overriding an existing one, but the update doesn't make it to the server. At any point after, and before the user ever tries to sign in with that passkey, the relying party may call `signalAllAcceptedCredentials` with the credential ID for their previous passkey. This will recover the credential.
 
-There is no valid use case for calling this method with an allow list matching more than one credential per authenticator and user ID.
+A relying party may legitimately pass a list matching more than one credential per authenticator and user ID, for example, when retaining a replaced credential for a grace period to accommodate sync latency on multi-device credentials. Selecting the most recent matching credential ensures synced devices keep the upgraded credential while out-of-sync devices keep the older one until sync completes.
 
 The steps for processing this method should be updated to match the processing steps for allow-list requests:
 
@@ -324,6 +328,14 @@ Usernameless flows are not quite so fortunate. Suppose `shrine.com` uses passkey
 * Else, the user tried to upgrade a credential but the upgrade never made it to the server. Issue a new allow-list request.
 
 This approach unfortunately would require two ceremonies, but design alternatives that don't have this problem come with other less desirable trade-offs.
+
+### Syncing latency on multi-device credentials
+
+For syncing passkey providers, there is a window between when a passkey is upgraded on one device and when the new credential finishes syncing to the user's other devices. Suppose device 1 upgrades credential A to B1 and the relying party replaces A with B1. If device 2 (which has not synced yet, e.g., an offline laptop) signs in with `algUpgrade`, it will assert A — which the relying party no longer recognizes — and mint a second upgraded credential B2.
+
+To prevent this race from locking out the user, syncing passkey providers should support a maximum credential count of at least 3 (or better yet, unbounded, since software passkey providers are not storage-constrained like security keys). When device 2 later syncs `[A, B2]` with `[A, B1]`, retaining all three credentials `[A, B1, B2]` ensures B1 is not evicted. On the next sign-in, the provider will assert B2, `existingCredentials` will include B1, and the relying party can recover B1 using the allow-list recovery flow described above (cleaning up A and B2).
+
+Sophisticated relying parties that also want to avoid the failed sign-in and recovery ceremony during the sync window may retain the old credential record for a grace period before removing it.
 
 ### Dogfooding
 
