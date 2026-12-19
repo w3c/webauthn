@@ -175,51 +175,52 @@ def generate_test_vector(
     print()
 
 
-print("<!-- GENERATED CONTENT: Use test-vectors/webauthn-prf-test-vectors.py -->")
+def main():
+    print("<!-- GENERATED CONTENT: Use test-vectors/webauthn-prf-test-vectors.py -->")
 
-seed = b'WebAuthn PRF test vectors'
-prf_eval_first = seed+bytes([0x02])
-prf_eval_second = seed+bytes([0x03])
-plat_prik_idx=0x04
-authnr_prik_idx=0x05
-cred_random_idx=0x06
-cred_random, plat_prik_raw, authnr_prik_raw = setup_test_vectors(seed, plat_prik_idx, authnr_prik_idx, cred_random_idx)
-iv_salt_idx_single_pp2 = 0x07
-iv_output_idx_single_pp2 = 0x09
-iv_salt_idx_two_pp2 = 0x08
-iv_output_idx_two_pp2 = 0x0a
+    seed = b'WebAuthn PRF test vectors'
+    prf_eval_first = seed+bytes([0x02])
+    prf_eval_second = seed+bytes([0x03])
+    plat_prik_idx=0x04
+    authnr_prik_idx=0x05
+    cred_random_idx=0x06
+    cred_random, plat_prik_raw, authnr_prik_raw = setup_test_vectors(seed, plat_prik_idx, authnr_prik_idx, cred_random_idx)
+    iv_salt_idx_single_pp2 = 0x07
+    iv_output_idx_single_pp2 = 0x09
+    iv_salt_idx_two_pp2 = 0x08
+    iv_output_idx_two_pp2 = 0x0a
 
-generate_test_vector(
-    "Single input case using PIN protocol 2",
-    PinProtocolV2(),
-    cred_random, plat_prik_raw, authnr_prik_raw,
-    prf_eval_first=prf_eval_first,
-    prf_eval_second=None,
-    iv_salt=prng(seed, iv_salt_idx_single_pp2)[:16],
-    iv_output=prng(seed, iv_output_idx_single_pp2)[:16],
-)
+    generate_test_vector(
+        "Single input case using PIN protocol 2",
+        PinProtocolV2(),
+        cred_random, plat_prik_raw, authnr_prik_raw,
+        prf_eval_first=prf_eval_first,
+        prf_eval_second=None,
+        iv_salt=prng(seed, iv_salt_idx_single_pp2)[:16],
+        iv_output=prng(seed, iv_output_idx_single_pp2)[:16],
+    )
 
-generate_test_vector(
-    "Two input case using PIN protocol 2",
-    PinProtocolV2(),
-    cred_random, plat_prik_raw, authnr_prik_raw,
-    prf_eval_first=prf_eval_first,
-    prf_eval_second=prf_eval_second,
-    iv_salt=prng(seed, iv_salt_idx_two_pp2)[:16],
-    iv_output=prng(seed, iv_output_idx_two_pp2)[:16],
-)
+    generate_test_vector(
+        "Two input case using PIN protocol 2",
+        PinProtocolV2(),
+        cred_random, plat_prik_raw, authnr_prik_raw,
+        prf_eval_first=prf_eval_first,
+        prf_eval_second=prf_eval_second,
+        iv_salt=prng(seed, iv_salt_idx_two_pp2)[:16],
+        iv_output=prng(seed, iv_output_idx_two_pp2)[:16],
+    )
 
-generate_test_vector(
-    "Single input case using PIN protocol 1",
-    PinProtocolV1(),
-    cred_random, plat_prik_raw, authnr_prik_raw,
-    prf_eval_first=prf_eval_first,
-    prf_eval_second=None,
-    iv_salt=None,
-    iv_output=None,
-)
+    generate_test_vector(
+        "Single input case using PIN protocol 1",
+        PinProtocolV1(),
+        cred_random, plat_prik_raw, authnr_prik_raw,
+        prf_eval_first=prf_eval_first,
+        prf_eval_second=None,
+        iv_salt=None,
+        iv_output=None,
+    )
 
-print(f"""Inputs and pseudo-random values used in this section were generated as follows:
+    print(f"""Inputs and pseudo-random values used in this section were generated as follows:
 
 - <code>seed = UTF-8("{seed.decode("utf-8")}")</code>
 - <code>prf_eval_first = seed || 0x{tohex(prf_eval_first.removeprefix(seed))}</code>
@@ -233,3 +234,7 @@ print(f"""Inputs and pseudo-random values used in this section were generated as
 - `iv` in single-input `output_enc` with PIN protocol 2: Truncated <code>SHA-256(seed || 0x{tohex(iv_output_idx_single_pp2)})</code>
 - `iv` in two-input `output_enc` with PIN protocol 2: Truncated <code>SHA-256(seed || 0x{tohex(iv_output_idx_two_pp2)})</code>
 <!-- END GENERATED CONTENT: Use test-vectors/webauthn-prf-test-vectors.py -->""")
+
+
+if __name__ == '__main__':
+    main()
