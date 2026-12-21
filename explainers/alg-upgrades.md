@@ -357,6 +357,28 @@ The signal API relies on each user being assigned a single user handle, and to s
 
 If a relying party were to repeat user handles between their users, their implementation would be fundamentally broken as they wouldn't support having more than one user credential on the same authenticator. Supporting such relying parties is a non-goal.
 
+## WebDriver
+
+To support automated testing for multi-credential storage and algorithm upgrades, we will update the [WebAuthn WebDriver virtual authenticator](https://w3c.github.io/webauthn/#sctn-automation-virtual-authenticators) commands. These updates are designed to be backwards compatible.
+
+### `maximumCredentialCount`
+
+We'll add a `maximumCredentialCount` option to configure the maximum number of credentials per RP ID and user ID, defaulting to `1` for backwards compatibility.
+
+This option will only be supported for virtual authenticators using a CTAP2 protocol (`ctap2` or `ctap2_1`) that support resident credentials.
+
+### Add Credential command
+
+`Add Credential` will let the client inject multiple credentials for the same RP ID and user ID (up to `maximumCredentialCount`).
+
+### Get Credentials command
+
+`Get Credentials` will return the full list of credentials, including those that are shadowed.
+
+### Extensions
+
+We'll add toggles to enable the various extensions detailed in this document.
+
 [^1]:  As an alternative, we could include a hash of the `authenticatorData` or a hash of the credential ID \+ COSE key. However, it's not clear if this extra complexity is warranted.
 
 [^2]:  CTAP supports this feature, but I've yet to see one of these keys.
