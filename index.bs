@@ -8137,6 +8137,9 @@ Each stored [=virtual authenticator=] has the following properties:
 :: Determines the default state of the [=backup state=] [=credential property=] for any newly created [=Public Key Credential Source=].
     This value MUST be reflected by the [=BS=] [=authenticator data=] [=flag=] when performing an [=authenticatorMakeCredential=]
     operation with this [=virtual authenticator=].
+: |maximumCredentialCount|
+:: Determines the [=Virtual Authenticator=]'s [=maximum credential count=], i.e., the maximum number of [=client-side discoverable credentials=]
+    stored per ([=rpId=], [=public key credential source/userHandle=]) tuple in its [=credentials map=].
 
 ## <dfn>Add Virtual Authenticator</dfn> ## {#sctn-automation-add-virtual-authenticator}
 
@@ -8227,6 +8230,12 @@ The <dfn>Authenticator Configuration</dfn> is a JSON [=Object=] passed to the [=
                 <td>[TRUE], [FALSE]</td>
                 <td>[FALSE]</td>
             </tr>
+            <tr>
+                <td>|maximumCredentialCount|</td>
+                <td>number</td>
+                <td>An integer in the range `1` to `2147483647`, inclusive</td>
+                <td>`1`</td>
+            </tr>
         </tbody>
     </table>
 </figure>
@@ -8251,6 +8260,9 @@ The [=remote end steps=] are:
  1. For each property in [=Authenticator Configuration=]:
     1. If `key` is not a defined property of |authenticator|, return a [=WebDriver error=] with [=WebDriver error code=]
         [=invalid argument=].
+ 1. If |authenticator|.|maximumCredentialCount| is greater than `1` and either |authenticator|.|hasResidentKey| is [FALSE]
+     or |authenticator|.|protocol| is `"ctap1/u2f"`, return a [=WebDriver error=] with [=WebDriver error code=]
+     [=invalid argument=].
  1. For each |extension| in |authenticator|.|extensions|:
     1. If |extension| is not an [=extension identifier=] supported by the [=endpoint node=] WebAuthn WebDriver implementation,
         return a [=WebDriver error=] with [=WebDriver error code=] [=unsupported operation=].
@@ -8441,6 +8453,8 @@ The [=remote end steps=] are:
  1. If |authenticatorId| does not match any [=Virtual Authenticator=] stored in the [=Virtual Authenticator
      Database=], return a [=WebDriver error=] with [=WebDriver error code=] [=invalid argument=].
  1. Let |authenticator| be the [=Virtual Authenticator=] matched by |authenticatorId|.
+ 1. If |credentialId| matches any [=Public Key Credential Source=] managed by |authenticator|, return a [=WebDriver error=]
+     with [=WebDriver error code=] [=invalid argument=].
  1. If |isResidentCredential| is [TRUE] and the |authenticator|'s |hasResidentKey| property is [FALSE], return a
      [=WebDriver error=] with [=WebDriver error code=] [=invalid argument=].
  1. If the |authenticator| supports the [=largeBlob=] extension and the |parameters|' |largeBlob| feature is defined:
@@ -8480,7 +8494,17 @@ The [=remote end steps=] are:
  1. Otherwise, if |signCount| is `null`, do not associate a [=signature counter=] to the |credential|.
  1. Otherwise, return a [=WebDriver error=] with [=WebDriver error code=] [=invalid argument=].
  1. If |largeBlob| is not `null`, set the [=large, per-credential blob=] associated to the |credential| to |largeBlob|.
- 1. Store the |credential| and |counter| in the database of the |authenticator|.
+ 1. If |isResidentCredential| is [TRUE]:
+     1. Let |credentials| be |authenticator|'s [=credentials map=].
+     1. Let |key| be (|rpId|, |userHandle|).
+     1. If |credentials|[|key|] [=map/exists=] and the [=list/size=] of |credentials|[|key|] is greater than or equal to |authenticator|.|maximumCredentialCount|,
+         return a [=WebDriver error=] with [=WebDriver error code=] [=invalid argument=].
+
+         Note: Unlike [=authenticatorMakeCredential=], [=Add Credential=] returns [=invalid argument=] rather than evicting the oldest credential when |authenticator|.|maximumCredentialCount| is reached.
+     1. If |credentials|[|key|] does not [=map/exist=], [=map/set=] |credentials|[|key|] to a new empty [=list=].
+     1. [=list/Append=] |credential| to |credentials|[|key|].
+ 1. Otherwise:
+     1. Store the |credential| and |counter| in the database of the |authenticator|.
  1. Return <a spec="webdriver2">success</a>.
 
 ## <dfn>Get Credentials</dfn> ## {#sctn-automation-get-credentials}
@@ -8510,9 +8534,15 @@ The [=remote end steps=] are:
 
  1. If |authenticatorId| does not match any [=Virtual Authenticator=] stored in the [=Virtual Authenticator
      Database=], return a [=WebDriver error=] with [=WebDriver error code=] [=invalid argument=].
+ 1. Let |authenticator| be the [=Virtual Authenticator=] identified by |authenticatorId|.
  1. Let |credentialsArray| be an empty array.
- 1. For each [=Public Key Credential Source=] |credential|, managed by the authenticator identified by |authenticatorId|,
-    construct a corresponding [=Credential Parameters=] [=Object=] and add it to |credentialsArray|.
+ 1. For each [=server-side credential=] |credential| managed by |authenticator|:
+     1. Construct a corresponding [=Credential Parameters=] [=Object=] and append it to |credentialsArray|.
+ 1. [=map/For each=] <var ignore>key</var> → |credentialList| of |authenticator|'s [=credentials map=]:
+     1. [=list/For each=] [=Public Key Credential Source=] |credential| in |credentialList|:
+         1. Construct a corresponding [=Credential Parameters=] [=Object=] and append it to |credentialsArray|.
+
+     Note: |credentialList| is ordered from oldest to newest.
  1. Return <a spec="webdriver2">success</a> with data containing |credentialsArray|.
 
 ## <dfn>Remove Credential</dfn> ## {#sctn-automation-remove-credential}
@@ -8544,7 +8574,14 @@ The [=remote end steps=] are:
  1. Let |authenticator| be the [=Virtual Authenticator=] identified by |authenticatorId|.
  1. If |credentialId| does not match any [=Public Key Credential Source=] managed by |authenticator|, return a [=WebDriver error=]
      with [=WebDriver error code=] [=invalid argument=].
- 1. Remove the [=Public Key Credential Source=] identified by |credentialId| managed by |authenticator|.
+ 1. Let |credential| be the [=Public Key Credential Source=] identified by |credentialId| managed by |authenticator|.
+ 1. If |credential| is a [=client-side discoverable credential=]:
+     1. Let |key| be (|credential|.[=public key credential source/rpId=], |credential|.[=public key credential source/userHandle=]).
+     1. Let |credentialList| be |authenticator|'s [=credentials map=][|key|].
+     1. [=list/Remove=] |credential| from |credentialList|, leaving any other credentials in |credentialList| intact.
+     1. If |credentialList| [=list/is empty=], [=map/remove=] |key| from |authenticator|'s [=credentials map=].
+ 1. Otherwise:
+     1. Remove |credential| from the database of |authenticator|.
  1. Return <a spec="webdriver2">success</a>.
 
 ## <dfn>Remove All Credentials</dfn> ## {#sctn-automation-remove-all-credentials}
