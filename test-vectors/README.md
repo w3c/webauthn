@@ -23,9 +23,8 @@ $ ./inject-generated-content.sh --check
 Alternatively, you can run the content generation scripts manually:
 
 ```sh
-$ poetry install
-$ poetry run python webauthn-test-vectors.py
-$ poetry run python webauthn-prf-test-vectors.py
+$ uv run python webauthn-test-vectors.py
+$ uv run python webauthn-prf-test-vectors.py
 ```
 
 Then paste the script outputs into the respective relevant part of `index.bs`.
